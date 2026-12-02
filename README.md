@@ -71,7 +71,9 @@ mesmo sem vínculo, e loot, gasto e acerto da PT são os **dele** (não o total 
 ## Bags raras
 
 Na página de cada sessão há a seção **Bags raras** (Bag You Desire da Soul War, Primal Bag). Clicando na bag abre a lista
-de itens possíveis para registrar qual saiu. A bag fica destacada quando a hunt tem monstros daquela área ou quando ela
+de itens possíveis para registrar qual saiu e o **valor de venda** (aceita `25kk`, `2,5kk`, `800k`, `25.000.000`).
+O valor entra no lucro da sessão. Em PT, é dividido igualmente entre todos os membros: você escolhe quem ficou com o item
+(padrão: o leader) e ele entra na divisão como loot dessa pessoa, que repassa a parte dos outros no acerto. A bag fica destacada quando a hunt tem monstros daquela área ou quando ela
 veio no loot do split. Itens e monstros de cada bag ficam em `src/lib/bags.ts` (para adicionar outra bag, é só uma entrada
 nova lá). O **calendário de hunts** mostra os dias com hunt no mês
 (verde = lucro, vermelho = prejuízo, cor mais forte = mais kk); clicar num dia abre as sessões daquele dia.

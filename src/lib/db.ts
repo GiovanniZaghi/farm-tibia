@@ -150,6 +150,9 @@ CREATE TABLE IF NOT EXISTS session_bags (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_session_bags_session ON session_bags (session_id);
+-- Valor de venda do item (entra no lucro) e, em PT, quem ficou com ele (repassa a parte dos outros).
+ALTER TABLE session_bags ADD COLUMN IF NOT EXISTS value BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE session_bags ADD COLUMN IF NOT EXISTS holder TEXT;
 CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions (started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_session_monsters_name ON session_monsters (name);
 CREATE INDEX IF NOT EXISTS idx_session_items_name ON session_items (name);

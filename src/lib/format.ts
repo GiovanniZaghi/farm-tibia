@@ -17,6 +17,26 @@ export function kk(n: number | null | undefined): string {
   return nf.format(v);
 }
 
+/**
+ * Valor digitado em gold: "25kk", "2,5kk", "300k", "25.000.000", "25000000" -> número. null se não der para ler.
+ */
+export function parseGold(input: string): number | null {
+  const s = input.trim().toLowerCase().replace(/\s|gp|gold/g, "");
+  const m = s.match(/^(\d[\d.,]*)(kk|k)?$/);
+  if (!m) return null;
+  const [, num, unit] = m;
+  let n: number;
+  if (unit) {
+    // Com sufixo, vírgula ou ponto é decimal: "2,5kk" / "2.5kk".
+    n = Number(num.replace(/\.(?=\d{3}(\D|$))/g, "").replace(",", "."));
+    n *= unit === "kk" ? 1_000_000 : 1_000;
+  } else {
+    // Sem sufixo, ponto e vírgula são separadores de milhar.
+    n = Number(num.replace(/[.,]/g, ""));
+  }
+  return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
+}
+
 export function hours(min: number): string {
   const h = Math.floor(min / 60);
   const m = Math.round(min % 60);

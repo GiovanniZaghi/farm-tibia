@@ -88,15 +88,37 @@ export async function setSessionCharacterAction(id: number, characterId: number 
 
 // ---------- Bags raras ----------
 
-/** Registra qual item saiu de uma bag (Soul War, Primal...) nessa sessão. */
-export async function addBagDropAction(sessionId: number, bagId: string, item: string) {
+// Em PT, quem ficou com o item tem que ser da party; se não vier, fica com o leader.
+const HOLDER_SQL = `CASE WHEN s.kind = 'pt' THEN COALESCE(
+    (SELECT pm.name FROM session_party_members pm WHERE pm.session_id = s.id AND pm.name = $HOLDER::text),
+    (SELECT pm.name FROM session_party_members pm WHERE pm.session_id = s.id ORDER BY pm.is_leader DESC, pm.name LIMIT 1))
+  END`;
+
+function cleanValue(value: number) {
+  return Number.isFinite(value) && value >= 0 ? Math.round(value) : 0;
+}
+
+/** Registra qual item saiu de uma bag (Soul War, Primal...), por quanto vai ser vendido e, em PT, quem ficou com ele. */
+export async function addBagDropAction(sessionId: number, bagId: string, item: string, value: number, holder: string | null) {
   const user = await requireUser();
   const bag = bagById(bagId);
   if (!bag || !bag.items.includes(item)) return;
   await query(
-    `INSERT INTO session_bags (session_id, bag, item)
-     SELECT id, $3, $4 FROM sessions WHERE id = $1 AND user_id = $2`,
-    [sessionId, user.id, bag.id, item],
+    `INSERT INTO session_bags (session_id, bag, item, value, holder)
+     SELECT s.id, $3, $4, $5, ${HOLDER_SQL.replace("$HOLDER", "$6")}
+     FROM sessions s WHERE s.id = $1 AND s.user_id = $2`,
+    [sessionId, user.id, bag.id, item, cleanValue(value), holder],
+  );
+  revalidatePath("/", "layout");
+}
+
+export async function updateBagDropAction(dropId: number, value: number, holder: string | null) {
+  const user = await requireUser();
+  await query(
+    `UPDATE session_bags b SET value = $3, holder = ${HOLDER_SQL.replace("$HOLDER", "$4")}
+     FROM sessions s
+     WHERE b.id = $1 AND s.id = b.session_id AND s.user_id = $2`,
+    [dropId, user.id, cleanValue(value), holder],
   );
   revalidatePath("/", "layout");
 }

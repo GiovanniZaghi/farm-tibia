@@ -39,6 +39,14 @@ async function SessionDetailView({
   if (!s) notFound();
 
   const isPt = s.kind === "pt";
+  const bagsValue = s.bags.reduce((sum, b) => sum + b.value, 0);
+  // Na divisão da PT, o item da bag conta como loot (e balance) de quem ficou com ele.
+  const held = (name: string) => s.bags.filter((b) => b.holder === name).reduce((sum, b) => sum + b.value, 0);
+  const partyMembers = s.members.map((m) => ({ ...m, loot: m.loot + held(m.name), balance: m.balance + held(m.name) }));
+  const leader = s.members.find((m) => m.is_leader)?.name ?? s.members[0]?.name ?? null;
+  const myCharsInParty = s.members
+    .filter((m) => chars.some((c) => c.name.toLowerCase() === m.name.toLowerCase()))
+    .map((m) => m.name);
 
   return (
     <div className="flex flex-col gap-6">
@@ -68,9 +76,10 @@ async function SessionDetailView({
       <div className="card flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
         <UserRound className="h-4 w-4 text-onSurface/60" />
         {isPt ? (
-          s.character_name ? (
+          myCharsInParty.length > 0 ? (
             <span>
-              Vinculado a <b>{s.character_name}</b> (seu char nessa party)
+              Seus personagens nessa party: <b>{myCharsInParty.join(", ")}</b>
+              <span className="text-onSurface/60"> (cada um vê o próprio acerto filtrando o dashboard pelo char)</span>
             </span>
           ) : (
             <span className="text-onSurface/70">
@@ -105,6 +114,7 @@ async function SessionDetailView({
             s.monsters.map((m) => m.name),
             s.items,
           )}
+          party={isPt ? { members: s.members.map((m) => m.name), leader } : null}
         />
       </section>
 
@@ -112,7 +122,7 @@ async function SessionDetailView({
         <StatTile
           label={isPt ? `Seu lucro (÷${s.party_size})` : "Seu lucro"}
           value={kk(s.share)}
-          sub={gold(s.share)}
+          sub={bagsValue > 0 ? `${gold(s.share)} · inclui bags ${kk(bagsValue)}` : gold(s.share)}
           tone={s.share >= 0 ? "green" : "red"}
         />
         {isPt ? (
@@ -145,8 +155,9 @@ async function SessionDetailView({
           <p className="mb-3 text-xs text-onSurface/60">
             Cada um recupera o que gastou em supplies e o lucro é dividido igualmente. Quem ficou com mais loot do que isso
             transfere a diferença.
+            {bagsValue > 0 && " Os itens das bags entram pelo valor de venda, como loot de quem ficou com eles."}
           </p>
-          <PartySplit members={s.members} me={s.my_member} />
+          <PartySplit members={partyMembers} me={s.my_member} />
         </section>
       )}
 

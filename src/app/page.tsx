@@ -271,7 +271,8 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searc
                     {d.item}
                   </span>
                   <span className="text-[11px] text-onSurface/60">
-                    {bagById(d.bag)?.name ?? d.bag} · {shortDate(d.last)}
+                    {bagById(d.bag)?.name ?? d.bag} · {d.value > 0 ? `${kk(d.value)} · ` : ""}
+                    {shortDate(d.last)}
                   </span>
                 </span>
               </div>
