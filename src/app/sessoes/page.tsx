@@ -1,8 +1,9 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { connection } from "next/server";
+import { CalendarDays, UserRound, X } from "lucide-react";
 import { requireUser } from "@/lib/auth";
-import { getSessions, parseKind } from "@/lib/queries";
+import { getCharacters, getSessions, parseDay, parseId, parseKind } from "@/lib/queries";
 import { KindBadge, TransferBadge } from "@/components/party-split";
 import { dateTime, gold, hours, kk, titleCase } from "@/lib/format";
 import { DeleteSessionButton, ReceivedToggle } from "@/components/session-actions";
@@ -26,13 +27,18 @@ async function SessionsTable({ searchParams }: { searchParams: PageProps<"/sesso
   const sp = await searchParams;
   const status = typeof sp.status === "string" ? sp.status : "todas";
   const kind = parseKind(sp.tipo);
-  const all = await getSessions(user.id, { kind });
-  const link = (st: string, k: string | undefined) => {
+  const character = parseId(sp.char);
+  const day = parseDay(sp.dia);
+  const [all, chars] = await Promise.all([getSessions(user.id, { kind, character, day }), getCharacters(user.id)]);
+  const link = (st: string, k: string | undefined, c = character, d = day) => {
     const q = new URLSearchParams();
     if (st !== "todas") q.set("status", st);
     if (k) q.set("tipo", k);
+    if (c) q.set("char", String(c));
+    if (d) q.set("dia", d);
     return q.toString() ? `/sessoes?${q}` : "/sessoes";
   };
+  const activeChar = chars.find((c) => c.id === character);
   const kinds = [
     { key: undefined, label: "Todos os tipos" },
     { key: "service", label: "Farm / Service" },
@@ -49,6 +55,41 @@ async function SessionsTable({ searchParams }: { searchParams: PageProps<"/sesso
 
   return (
     <>
+      {(day || activeChar) && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          {day && (
+            <Link
+              href={link(status, kind, character, undefined)}
+              className="inline-flex items-center gap-1.5 rounded-full bg-primary/15 px-3 py-1 font-medium hover:bg-primary/25"
+            >
+              <CalendarDays className="h-4 w-4" /> Dia {dateTime(`${day} 00:00`).slice(0, 10)} <X className="h-3.5 w-3.5" />
+            </Link>
+          )}
+          {activeChar && (
+            <Link
+              href={link(status, kind, undefined, day)}
+              className="inline-flex items-center gap-1.5 rounded-full bg-primary/15 px-3 py-1 font-medium hover:bg-primary/25"
+            >
+              <UserRound className="h-4 w-4" /> {activeChar.name} <X className="h-3.5 w-3.5" />
+            </Link>
+          )}
+        </div>
+      )}
+      {chars.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {[{ id: undefined, name: "Todos os chars" }, ...chars].map((c) => (
+            <Link
+              key={c.id ?? 0}
+              href={link(status, kind, c.id, day)}
+              className={`rounded-md px-3 py-1 text-xs font-bold uppercase tracking-wide transition ${
+                character === c.id ? "bg-darkerPrimary text-onPrimary" : "bg-surface hover:bg-primary/10"
+              }`}
+            >
+              {c.name}
+            </Link>
+          ))}
+        </div>
+      )}
       <div className="flex flex-wrap gap-2">
         {kinds.map((k) => (
           <Link
@@ -77,11 +118,12 @@ async function SessionsTable({ searchParams }: { searchParams: PageProps<"/sesso
       </div>
 
       <div className="card custom-scroll overflow-x-auto">
-        <table className="w-full min-w-[980px] text-sm">
+        <table className="w-full min-w-[1060px] text-sm">
           <thead className="bg-primary text-left text-xs uppercase tracking-wider text-onPrimary">
             <tr>
               <th className="px-3 py-2.5">Data</th>
               <th className="px-3 py-2.5">Tipo</th>
+              <th className="px-3 py-2.5">Char</th>
               <th className="px-3 py-2.5">Monstros / Party</th>
               <th className="px-3 py-2.5 text-right">Duração</th>
               <th className="px-3 py-2.5 text-right">Loot</th>
@@ -103,6 +145,15 @@ async function SessionsTable({ searchParams }: { searchParams: PageProps<"/sesso
                 </td>
                 <td className="px-3 py-2">
                   <KindBadge kind={s.kind} />
+                </td>
+                <td className="whitespace-nowrap px-3 py-2 text-xs">
+                  {s.character_id ? (
+                    <Link href={link(status, kind, s.character_id, day)} className="hover:underline">
+                      {s.character_name}
+                    </Link>
+                  ) : (
+                    <span className="text-onSurface/40">—</span>
+                  )}
                 </td>
                 <td className="px-3 py-2">
                   <div className="flex items-center gap-1">
@@ -132,7 +183,7 @@ async function SessionsTable({ searchParams }: { searchParams: PageProps<"/sesso
             ))}
             {sessions.length === 0 && (
               <tr>
-                <td colSpan={11} className="px-3 py-10 text-center text-onSurface/60">
+                <td colSpan={12} className="px-3 py-10 text-center text-onSurface/60">
                   Nenhuma sessão aqui.
                 </td>
               </tr>

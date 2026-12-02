@@ -20,9 +20,14 @@ function mine(col: "loot" | "supplies") {
           ELSE s.${col} END)`;
 }
 
+export type CharKind = "main" | "service";
+
 export interface Filters {
   monster?: string;
   kind?: FarmKind;
+  character?: number;
+  /** "YYYY-MM-DD" (data do jogo) */
+  day?: string;
 }
 
 function where(userId: number, f: Filters, params: unknown[]) {
@@ -36,11 +41,28 @@ function where(userId: number, f: Filters, params: unknown[]) {
     params.push(f.kind);
     sql += ` AND s.kind = $${params.length}`;
   }
+  if (f.character) {
+    params.push(f.character);
+    sql += ` AND s.character_id = $${params.length}`;
+  }
+  if (f.day) {
+    params.push(f.day);
+    sql += ` AND s.started_at::date = $${params.length}::date`;
+  }
   return sql;
 }
 
 export function parseKind(v: unknown): FarmKind | undefined {
   return v === "service" || v === "pt" ? v : undefined;
+}
+
+export function parseId(v: unknown): number | undefined {
+  const n = typeof v === "string" ? Number(v) : NaN;
+  return Number.isInteger(n) && n > 0 ? n : undefined;
+}
+
+export function parseDay(v: unknown): string | undefined {
+  return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : undefined;
 }
 
 export interface Summary {
@@ -106,6 +128,8 @@ export interface SessionRow {
   kind: FarmKind;
   my_member: string | null;
   my_transfer: number | null;
+  character_id: number | null;
+  character_name: string | null;
   member_names: string[];
   monsters: { name: string; count: number }[];
 }
@@ -121,7 +145,8 @@ export async function getSessions(userId: number, f: Filters & { limit?: number 
   return query<SessionRow>(
     `SELECT s.id, s.started_at, s.ended_at, s.duration_min, s.loot, s.supplies, s.balance,
             ${SHARE} AS share, s.party_size, s.received, s.xp, s.kind, s.my_member,
-            ${MY_TRANSFER} AS my_transfer,
+            ${MY_TRANSFER} AS my_transfer, s.character_id,
+            (SELECT c.name FROM characters c WHERE c.id = s.character_id) AS character_name,
             COALESCE((SELECT json_agg(pm.name ORDER BY pm.is_leader DESC, pm.name)
                       FROM session_party_members pm WHERE pm.session_id = s.id), '[]') AS member_names,
             COALESCE((SELECT json_agg(json_build_object('name', m.name, 'count', m.count) ORDER BY m.count DESC)
@@ -152,7 +177,7 @@ export async function getMonsterTotals(userId: number, f: Filters = {}) {
             SUM(${SHARE})                   AS share
      FROM session_monsters m
      JOIN sessions s ON s.id = m.session_id
-     WHERE ${where(userId, { kind: f.kind }, params)}
+     WHERE ${where(userId, { kind: f.kind, character: f.character }, params)}
      GROUP BY m.name
      ORDER BY kills DESC`,
     params,
@@ -178,8 +203,7 @@ export async function getItemTotals(userId: number, f: Filters = {}) {
   );
 }
 
-export interface SessionDetail extends Omit<SessionRow, "monsters" | "member_names"> {
-  raw_xp: number | null;
+export interface SessionDetail extends Omit<SessionRow, "monsters" | "member_names"> {  raw_xp: number | null;
   raw_xp_h: number | null;
   xp_h: number | null;
   damage: number | null;
@@ -207,6 +231,7 @@ export interface SessionDetail extends Omit<SessionRow, "monsters" | "member_nam
 export async function getSession(userId: number, id: number): Promise<SessionDetail | null> {
   const [row] = await query<SessionDetail>(
     `SELECT s.*, ${SHARE} AS share, ${MY_TRANSFER} AS my_transfer,
+       (SELECT c.name FROM characters c WHERE c.id = s.character_id) AS character_name,
        COALESCE((SELECT json_agg(json_build_object('name', m.name, 'count', m.count) ORDER BY m.count DESC)
                  FROM session_monsters m WHERE m.session_id = s.id), '[]') AS monsters,
        COALESCE((SELECT json_agg(json_build_object('name', i.name, 'count', i.count) ORDER BY i.count DESC)
@@ -227,4 +252,41 @@ export async function getMyChars(userId: number) {
     [userId],
   );
   return rows.map((r) => r.my_member);
+}
+
+export interface Character {
+  id: number;
+  name: string;
+  kind: CharKind;
+  sessions: number;
+  minutes: number;
+  share: number;
+  last_hunt: string | null;
+}
+
+/** Seus personagens com o total acumulado de cada um. */
+export async function getCharacters(userId: number) {
+  return query<Character>(
+    `SELECT c.id, c.name, c.kind,
+            COUNT(s.id)::int                      AS sessions,
+            COALESCE(SUM(s.duration_min), 0)::int AS minutes,
+            COALESCE(SUM(${SHARE}), 0)            AS share,
+            MAX(s.started_at)                     AS last_hunt
+     FROM characters c
+     LEFT JOIN sessions s ON s.character_id = c.id
+     WHERE c.user_id = $1
+     GROUP BY c.id
+     ORDER BY (c.kind = 'main') DESC, lower(c.name)`,
+    [userId],
+  );
+}
+
+/** Char usado no último split de service (para pré-selecionar no formulário). */
+export async function getLastServiceCharacter(userId: number) {
+  const [row] = await query<{ character_id: number }>(
+    `SELECT character_id FROM sessions WHERE user_id = $1 AND kind = 'service' AND character_id IS NOT NULL
+     ORDER BY id DESC LIMIT 1`,
+    [userId],
+  );
+  return row?.character_id ?? null;
 }

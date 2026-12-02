@@ -2,9 +2,10 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
-import { ArrowLeft, CheckCircle2, ExternalLink } from "lucide-react";
+import { ArrowLeft, CheckCircle2, ExternalLink, UserRound } from "lucide-react";
 import { requireUser } from "@/lib/auth";
-import { getSession } from "@/lib/queries";
+import { getCharacters, getSession } from "@/lib/queries";
+import { SessionCharacterSelect } from "@/components/characters";
 import { dateTime, gold, hours, kk, titleCase, wikiPage } from "@/lib/format";
 import { DeleteSessionButton, MyCharSelect, ReceivedToggle } from "@/components/session-actions";
 import { KindBadge, PartySplit, TransferBadge } from "@/components/party-split";
@@ -32,7 +33,7 @@ async function SessionDetailView({
   const sp = await searchParams;
   const num = Number(id);
   if (!Number.isInteger(num)) notFound();
-  const s = await getSession(user.id, num);
+  const [s, chars] = await Promise.all([getSession(user.id, num), getCharacters(user.id)]);
   if (!s) notFound();
 
   const isPt = s.kind === "pt";
@@ -61,6 +62,35 @@ async function SessionDetailView({
           <CheckCircle2 className="h-5 w-5" /> Split salvo! Já está somado no dashboard.
         </div>
       )}
+
+      <div className="card flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
+        <UserRound className="h-4 w-4 text-onSurface/60" />
+        {isPt ? (
+          s.character_name ? (
+            <span>
+              Vinculado a <b>{s.character_name}</b> (seu char nessa party)
+            </span>
+          ) : (
+            <span className="text-onSurface/70">
+              Sem personagem vinculado — escolha seu char na divisão da PT abaixo
+              {chars.length === 0 ? " e cadastre-o em " : " (precisa estar cadastrado em "}
+              <Link href="/personagens" className="font-bold text-primary hover:underline dark:text-primaryHighlight">
+                Personagens
+              </Link>
+              {chars.length === 0 ? "." : ")."}
+            </span>
+          )
+        ) : chars.length > 0 ? (
+          <SessionCharacterSelect id={s.id} current={s.character_id} characters={chars} />
+        ) : (
+          <span className="text-onSurface/70">
+            <Link href="/personagens" className="font-bold text-primary hover:underline dark:text-primaryHighlight">
+              Cadastre seus personagens
+            </Link>{" "}
+            para vincular esse split a um char.
+          </span>
+        )}
+      </div>
 
       {s.notes && <div className="card px-4 py-3 text-sm italic">{s.notes}</div>}
 

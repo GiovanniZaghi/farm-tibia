@@ -56,6 +56,18 @@ deve nas PTs pendentes. Pela API: `POST /api/splits?char=Nome`.
 **"A receber"**: soma da sua parte nas sessões ainda não marcadas como recebidas.
 Solo = balance inteiro; party = balance ÷ número de jogadores.
 
+## Personagens e calendário
+
+Em **Personagens** você cadastra seus chars (nome + **main** ou **service**). Cada split fica vinculado a um char:
+
+- **farm/service**: você escolhe o char ao salvar (o formulário sugere o último usado; se só tiver um char, é ele).
+  Dá para trocar depois na página da sessão. Pela API: `?char=Nome`.
+- **farm/pt**: o char da party com o mesmo nome de um personagem cadastrado é vinculado sozinho. Ao cadastrar um char
+  novo, as PTs já salvas em que ele aparece passam a ser dele.
+
+No dashboard dá para filtrar por char (`/?char=ID`). O **calendário de hunts** mostra os dias com hunt no mês
+(verde = lucro, vermelho = prejuízo, cor mais forte = mais kk); clicar num dia abre as sessões daquele dia.
+
 ## API
 
 `POST /api/splits` com o texto do split no corpo (`text/plain`) salva igual ao formulário (precisa do cookie de sessão).

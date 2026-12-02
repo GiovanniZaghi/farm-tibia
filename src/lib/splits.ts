@@ -13,7 +13,7 @@ function hashOf(text: string) {
 export async function saveSplit(
   userId: number,
   text: string,
-  opts: { notes?: string; myMember?: string | null } = {},
+  opts: { notes?: string; myMember?: string | null; characterId?: number | null; characterName?: string | null } = {},
 ): Promise<SaveResult> {
   let p: ParsedSplit;
   try {
@@ -31,10 +31,22 @@ export async function saveSplit(
 
   const kind = kindOf(p);
   const memberNames = p.members.map((m) => m.name);
+  const { rows: chars } = await getPool().query<{ id: number; name: string }>(
+    "SELECT id, name FROM characters WHERE user_id = $1",
+    [userId],
+  );
+  const charByName = (n: string | null | undefined) =>
+    n ? chars.find((c) => c.name.toLowerCase() === n.trim().toLowerCase()) : undefined;
+
   let myMember: string | null = null;
+  let characterId: number | null = null;
   if (kind === "pt") {
+    // Um personagem cadastrado que estava na party também identifica você.
+    const registered = memberNames.find((n) => charByName(n));
     if (opts.myMember && memberNames.includes(opts.myMember)) {
       myMember = opts.myMember;
+    } else if (registered) {
+      myMember = registered;
     } else {
       // Não informado: tenta um char que você já usou antes em outra PT.
       const prev = await getPool().query<{ my_member: string }>(
@@ -50,6 +62,14 @@ export async function saveSplit(
         myMember = memberNames.find((n) => n.toLowerCase() === un) ?? null;
       }
     }
+    characterId = charByName(myMember)?.id ?? null;
+  } else {
+    // Service: o char escolhido no formulário (null = escolheu "sem char").
+    // Pela API (não informado): ?char=Nome, ou o único char cadastrado.
+    characterId =
+      opts.characterId !== undefined
+        ? (chars.find((c) => c.id === opts.characterId)?.id ?? null)
+        : (charByName(opts.characterName ?? opts.myMember)?.id ?? (chars.length === 1 ? chars[0].id : null));
   }
 
   const client = await getPool().connect();
@@ -59,13 +79,13 @@ export async function saveSplit(
     const { rows } = await client.query<{ id: number }>(
       `INSERT INTO sessions (started_at, ended_at, duration_min, loot, supplies, balance,
          raw_xp, xp, raw_xp_h, xp_h, damage, damage_h, healing, healing_h,
-         loot_type, party_size, extra, notes, raw_text, content_hash, user_id, kind, my_member)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
+         loot_type, party_size, extra, notes, raw_text, content_hash, user_id, kind, my_member, character_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
        RETURNING id`,
       [
         p.startedAt, p.endedAt, p.durationMin, p.loot, p.supplies, p.balance,
         p.rawXp, p.xp, p.rawXpH, p.xpH, p.damage, p.damageH, p.healing, p.healingH,
-        p.lootType, partySize, JSON.stringify(p.extra), opts.notes?.trim() || null, text, hash, userId, kind, myMember,
+        p.lootType, partySize, JSON.stringify(p.extra), opts.notes?.trim() || null, text, hash, userId, kind, myMember, characterId,
       ],
     );
     const id = rows[0].id;

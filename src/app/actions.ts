@@ -18,9 +18,15 @@ export async function previewSplitAction(text: string): Promise<PreviewResult> {
   }
 }
 
-export async function saveSplitAction(text: string, notes?: string, myMember?: string | null): Promise<SaveResult> {
+export async function saveSplitAction(
+  text: string,
+  notes?: string,
+  myMember?: string | null,
+  characterId?: number | null,
+): Promise<SaveResult> {
   const user = await requireUser();
-  const r = await saveSplit(user.id, text, { notes, myMember });
+  // O formulário sempre manda a escolha do char de service (null = sem char); em PT ele vem do char da party.
+  const r = await saveSplit(user.id, text, { notes, myMember, characterId: characterId ?? null });
   if (r.ok) revalidatePath("/", "layout");
   return r;
 }
@@ -56,11 +62,78 @@ export async function updateNotesAction(id: number, notes: string) {
 /** Define qual char da party é você (PT). */
 export async function setMyMemberAction(id: number, name: string | null) {
   const user = await requireUser();
+  // Se esse char da party for um personagem cadastrado, o split fica vinculado a ele.
   await query(
-    `UPDATE sessions SET my_member = $3
+    `UPDATE sessions SET my_member = $3,
+       character_id = (SELECT c.id FROM characters c WHERE c.user_id = $2 AND lower(c.name) = lower($3::text))
      WHERE id = $1 AND user_id = $2 AND kind = 'pt'
        AND ($3::text IS NULL OR EXISTS (SELECT 1 FROM session_party_members p WHERE p.session_id = $1 AND p.name = $3))`,
     [id, user.id, name || null],
   );
+  revalidatePath("/", "layout");
+}
+
+/** Vincula um split (service) a um dos seus personagens. */
+export async function setSessionCharacterAction(id: number, characterId: number | null) {
+  const user = await requireUser();
+  await query(
+    `UPDATE sessions SET character_id = $3
+     WHERE id = $1 AND user_id = $2
+       AND ($3::int IS NULL OR EXISTS (SELECT 1 FROM characters c WHERE c.id = $3 AND c.user_id = $2))`,
+    [id, user.id, characterId],
+  );
+  revalidatePath("/", "layout");
+}
+
+// ---------- Personagens ----------
+
+export type CharacterState = { error?: string; ok?: string; name?: string } | undefined;
+
+// Nomes do Tibia: letras, espaço, apóstrofo e hífen.
+const CHAR_RE = /^[\p{L}][\p{L} '\-]{1,29}$/u;
+
+export async function createCharacterAction(_prev: CharacterState, form: FormData): Promise<CharacterState> {
+  const user = await requireUser();
+  const name = String(form.get("name") ?? "").trim().replace(/\s+/g, " ");
+  const kind = form.get("kind") === "service" ? "service" : "main";
+  if (!CHAR_RE.test(name)) return { error: "Nome inválido: use de 2 a 30 letras (espaço, ' e - também valem).", name };
+
+  const [created] = await query<{ id: number }>(
+    "INSERT INTO characters (user_id, name, kind) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING id",
+    [user.id, name, kind],
+  );
+  if (!created) return { error: `Você já tem um personagem chamado ${name}.`, name };
+
+  // Splits de PT já salvos em que esse char estava na party passam a ser dele.
+  const linked = await query<{ id: number }>(
+    `UPDATE sessions s SET character_id = $1, my_member = pm.name
+     FROM session_party_members pm
+     WHERE pm.session_id = s.id AND s.user_id = $2 AND s.kind = 'pt' AND s.character_id IS NULL
+       AND lower(pm.name) = lower($3) AND (s.my_member IS NULL OR s.my_member = pm.name)
+     RETURNING s.id`,
+    [created.id, user.id, name],
+  );
+  revalidatePath("/", "layout");
+  return {
+    ok: linked.length
+      ? `${name} cadastrado — ${linked.length} split${linked.length === 1 ? "" : "s"} de PT vinculado${linked.length === 1 ? "" : "s"}.`
+      : `${name} cadastrado.`,
+  };
+}
+
+export async function setCharacterKindAction(id: number, kind: "main" | "service") {
+  const user = await requireUser();
+  await query("UPDATE characters SET kind = $3 WHERE id = $1 AND user_id = $2", [
+    id,
+    user.id,
+    kind === "service" ? "service" : "main",
+  ]);
+  revalidatePath("/", "layout");
+}
+
+/** Apaga o personagem; os splits continuam salvos, só ficam sem char. */
+export async function deleteCharacterAction(id: number) {
+  const user = await requireUser();
+  await query("DELETE FROM characters WHERE id = $1 AND user_id = $2", [id, user.id]);
   revalidatePath("/", "layout");
 }

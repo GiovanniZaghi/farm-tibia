@@ -8,6 +8,7 @@ import { Moon, Sun, Plus, Coins } from "lucide-react";
 const NAV = [
   { href: "/", label: "Dashboard" },
   { href: "/sessoes", label: "Sessões" },
+  { href: "/personagens", label: "Personagens" },
   { href: "/monstros", label: "Monstros" },
   { href: "/itens", label: "Itens" },
 ];

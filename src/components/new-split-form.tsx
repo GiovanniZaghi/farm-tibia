@@ -11,7 +11,19 @@ import { dateTime, gold, hours, kk, titleCase } from "@/lib/format";
 import { TibiaIcon } from "./tibia-icon";
 import { KindBadge, PartySplit, TransferBadge } from "./party-split";
 
-export function NewSplitForm({ myChars, username }: { myChars: string[]; username: string }) {
+type Character = { id: number; name: string; kind: "main" | "service" };
+
+export function NewSplitForm({
+  myChars,
+  username,
+  characters,
+  lastServiceChar,
+}: {
+  myChars: string[];
+  username: string;
+  characters: Character[];
+  lastServiceChar: number | null;
+}) {
   const router = useRouter();
   const [text, setText] = useState("");
   const [notes, setNotes] = useState("");
@@ -20,6 +32,8 @@ export function NewSplitForm({ myChars, username }: { myChars: string[]; usernam
   const [dupId, setDupId] = useState<number | null>(null);
   const [saving, startSave] = useTransition();
   const [chosenChar, setChosenChar] = useState<string | null>(null);
+  // Service: char escolhido; "" = sem char; null = ainda não mexeu (usa o padrão).
+  const [serviceChar, setServiceChar] = useState<string | null>(null);
 
   function changeText(value: string) {
     setText(value);
@@ -55,7 +69,7 @@ export function NewSplitForm({ myChars, username }: { myChars: string[]; usernam
 
   function save() {
     startSave(async () => {
-      const r = await saveSplitAction(text, notes, me);
+      const r = await saveSplitAction(text, notes, me, kind === "service" ? serviceCharId : null);
       if (r.ok) {
         router.push(`/sessoes/${r.id}?novo=1`);
       } else {
@@ -68,11 +82,18 @@ export function NewSplitForm({ myChars, username }: { myChars: string[]; usernam
   const kind = preview ? kindOf(preview) : null;
   const names = preview?.members.map((m) => m.name) ?? [];
   // Seu char: o que você escolheu; senão um que você já usou antes; senão o que bate com seu username.
+  const registered = (n: string | null) =>
+    n ? characters.find((c) => c.name.toLowerCase() === n.toLowerCase()) ?? null : null;
   const guess =
     myChars.find((c) => names.includes(c)) ??
+    names.find((n) => registered(n)) ??
     names.find((n) => n.toLowerCase() === username.toLowerCase()) ??
     null;
   const me = chosenChar && names.includes(chosenChar) ? chosenChar : guess;
+  const meChar = registered(me);
+  const defaultServiceChar =
+    characters.find((c) => c.id === lastServiceChar)?.id ?? (characters.length === 1 ? characters[0].id : null);
+  const serviceCharId = serviceChar === null ? defaultServiceChar : serviceChar ? Number(serviceChar) : null;
   const party = kind === "pt" && preview ? splitParty(preview.members) : null;
   const myRow = party?.members.find((m) => m.name === me) ?? null;
   const myShare = preview ? (party ? party.share : preview.balance) : 0;
@@ -152,9 +173,43 @@ export function NewSplitForm({ myChars, username }: { myChars: string[]; usernam
               )}
             </div>
 
+            {kind === "service" && (
+              <label className="flex flex-col gap-1 text-sm font-medium">
+                Personagem que fez essa hunt
+                {characters.length > 0 ? (
+                  <select
+                    value={serviceCharId ?? ""}
+                    onChange={(e) => setServiceChar(e.target.value)}
+                    className="rounded-md border border-separator/50 bg-background px-3 py-2 font-normal outline-none focus:border-primary"
+                  >
+                    <option value="">— sem char —</option>
+                    {characters.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.kind})
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="text-xs font-normal text-onSurface/60">
+                    <Link href="/personagens" className="font-bold text-primary hover:underline dark:text-primaryHighlight">
+                      Cadastre seus personagens
+                    </Link>{" "}
+                    para vincular os splits a cada char.
+                  </span>
+                )}
+              </label>
+            )}
+
             {party && (
               <label className="flex flex-col gap-1 text-sm font-medium">
-                Qual desses chars é você?
+                <span>
+                  Qual desses chars é você?
+                  {meChar && (
+                    <span className="ml-2 text-xs font-normal text-onSurface/60">
+                      vincula ao personagem <b>{meChar.name}</b> ({meChar.kind})
+                    </span>
+                  )}
+                </span>
                 <select
                   value={me ?? ""}
                   onChange={(e) => setChosenChar(e.target.value || null)}

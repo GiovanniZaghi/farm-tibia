@@ -1,15 +1,38 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { connection } from "next/server";
-import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Clock, Coins, Package, Swords, TrendingUp, FlaskConical, Plus, X } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Clock,
+  Coins,
+  Package,
+  Swords,
+  TrendingUp,
+  FlaskConical,
+  Plus,
+  UserRound,
+  X,
+} from "lucide-react";
 import { requireUser } from "@/lib/auth";
-import { getItemTotals, getKindCounts, getMonsterTotals, getSessions, getSummary, parseKind } from "@/lib/queries";
+import {
+  getCharacters,
+  getItemTotals,
+  getKindCounts,
+  getMonsterTotals,
+  getSessions,
+  getSummary,
+  parseId,
+  parseKind,
+} from "@/lib/queries";
+import { HuntCalendar, defaultMonth, parseMonth } from "@/components/hunt-calendar";
 import type { FarmKind } from "@/lib/parser";
 import { gold, hours, kk, shortDate, titleCase } from "@/lib/format";
 import { BalanceChart, type ChartPoint } from "@/components/balance-chart";
 import { MarkAllReceivedButton, ReceivedToggle } from "@/components/session-actions";
 import { KindBadge, TransferBadge } from "@/components/party-split";
-import { MonsterButton, PageSkeleton, SectionTitle, StatTile } from "@/components/ui";
+import { CharKindBadge, MonsterButton, PageSkeleton, SectionTitle, StatTile } from "@/components/ui";
 import { TibiaIcon } from "@/components/tibia-icon";
 
 export default function Home({ searchParams }: PageProps<"/">) {
@@ -20,12 +43,16 @@ export default function Home({ searchParams }: PageProps<"/">) {
   );
 }
 
-function href(kind?: FarmKind, monster?: string) {
-  const q = new URLSearchParams();
-  if (kind) q.set("tipo", kind);
-  if (monster) q.set("monstro", monster);
-  const s = q.toString();
-  return s ? `/?${s}` : "/";
+type Query = { tipo?: FarmKind; monstro?: string; char?: number; mes?: string };
+
+function href(q: Query, base = "/") {
+  const p = new URLSearchParams();
+  if (q.tipo) p.set("tipo", q.tipo);
+  if (q.monstro) p.set("monstro", q.monstro);
+  if (q.char) p.set("char", String(q.char));
+  if (q.mes) p.set("mes", q.mes);
+  const s = p.toString();
+  return s ? `${base}?${s}` : base;
 }
 
 async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searchParams"] }) {
@@ -34,14 +61,18 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searc
   const sp = await searchParams;
   const monster = typeof sp.monstro === "string" && sp.monstro ? sp.monstro.toLowerCase() : undefined;
   const kind = parseKind(sp.tipo);
-  const filters = { monster, kind };
+  const character = parseId(sp.char);
+  const filters = { monster, kind, character };
+  // Trocar de filtro volta o calendário para o mês da hunt mais recente.
+  const cur: Query = { tipo: kind, monstro: monster, char: character };
 
-  const [summary, counts, monsters, sessions, items] = await Promise.all([
+  const [summary, counts, monsters, sessions, items, chars] = await Promise.all([
     getSummary(user.id, filters),
     getKindCounts(user.id),
-    getMonsterTotals(user.id, { kind }),
+    getMonsterTotals(user.id, { kind, character }),
     getSessions(user.id, filters),
     getItemTotals(user.id, filters),
+    getCharacters(user.id),
   ]);
 
   if (counts.service + counts.pt === 0) return <EmptyState />;
@@ -49,6 +80,8 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searc
   const perHour = summary.minutes > 0 ? (summary.share / summary.minutes) * 60 : 0;
   const chart = buildChart([...sessions].reverse()).slice(-40);
   const showPt = kind !== "service" && counts.pt > 0;
+  const activeChar = chars.find((c) => c.id === character);
+  const month = parseMonth(sp.mes) ?? defaultMonth(sessions);
 
   const tabs: { key?: FarmKind; label: string; n: number }[] = [
     { key: undefined, label: "Todos", n: counts.service + counts.pt },
@@ -63,7 +96,7 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searc
         {tabs.map((t) => (
           <Link
             key={t.label}
-            href={href(t.key, t.key === "pt" ? undefined : monster)}
+            href={href({ ...cur, tipo: t.key, monstro: t.key === "pt" ? undefined : monster })}
             scroll={false}
             className={`rounded-full px-4 py-1.5 text-sm font-medium transition ${
               kind === t.key ? "bg-primary text-onPrimary shadow" : "bg-surface shadow-sm hover:bg-primary/10"
@@ -74,11 +107,55 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searc
         ))}
       </nav>
 
+      {/* Filtro por personagem */}
+      <nav className="-mt-3 flex flex-wrap items-center gap-2">
+        <span className="flex items-center gap-1 text-xs font-bold uppercase tracking-wide text-onSurface/60">
+          <UserRound className="h-3.5 w-3.5" /> Char:
+        </span>
+        {chars.length > 0 ? (
+          <>
+            <Link
+              href={href({ ...cur, char: undefined })}
+              scroll={false}
+              className={`rounded-md px-3 py-1 text-sm font-medium transition ${
+                !character ? "bg-darkerPrimary text-onPrimary" : "bg-surface shadow-sm hover:bg-primary/10"
+              }`}
+            >
+              Todos
+            </Link>
+            {chars.map((c) => (
+              <Link
+                key={c.id}
+                href={href({ ...cur, char: character === c.id ? undefined : c.id })}
+                scroll={false}
+                className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-sm font-medium transition ${
+                  character === c.id ? "bg-darkerPrimary text-onPrimary" : "bg-surface shadow-sm hover:bg-primary/10"
+                }`}
+              >
+                {c.name} <CharKindBadge kind={c.kind} />
+                <span className="text-xs opacity-60">{c.sessions}</span>
+              </Link>
+            ))}
+            <Link
+              href="/personagens"
+              className="rounded-md px-2 py-1 text-xs font-bold uppercase text-primary hover:bg-primary/10 dark:text-primaryHighlight"
+            >
+              + Char
+            </Link>
+          </>
+        ) : (
+          <Link href="/personagens" className="text-sm text-primary hover:underline dark:text-primaryHighlight">
+            Cadastre seus personagens para filtrar os splits por char
+          </Link>
+        )}
+      </nav>
+
       {/* Destaque: quanto falta receber */}
       <section className="flex flex-col gap-4 rounded-md bg-primary p-6 text-onPrimary shadow-lg md:flex-row md:items-end md:justify-between">
         <div>
           <div className="text-sm font-medium uppercase tracking-wider opacity-80">
             Lucro para receber
+            {activeChar && <> · {activeChar.name}</>}
             {kind && <> · {kind === "pt" ? "Farm/PT" : "Farm/Service"}</>}
             {monster && <> · {titleCase(monster)}</>}
           </div>
@@ -116,7 +193,7 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searc
             right={
               monster && (
                 <Link
-                  href={href(kind)}
+                  href={href({ ...cur, monstro: undefined })}
                   scroll={false}
                   className="inline-flex items-center gap-1 text-xs font-bold uppercase text-primary dark:text-primaryHighlight"
                 >
@@ -135,7 +212,7 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searc
                 kills={m.kills}
                 share={m.share}
                 active={monster === m.name}
-                href={monster === m.name ? href(kind) : href(kind, m.name)}
+                href={href({ ...cur, monstro: monster === m.name ? undefined : m.name })}
               />
             ))}
           </div>
@@ -157,10 +234,26 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searc
         <StatTile label="Lucro/hora" value={kk(perHour)} sub="média do seu lucro" icon={<TrendingUp className="h-3.5 w-3.5" />} />
       </section>
 
-      <section className="card p-4">
-        <SectionTitle>Seu lucro por sessão</SectionTitle>
-        <BalanceChart data={chart} />
-      </section>
+      <div className="grid gap-6 lg:grid-cols-5">
+        <section className="card p-4 lg:col-span-3">
+          <SectionTitle>Seu lucro por sessão</SectionTitle>
+          <BalanceChart data={chart} />
+        </section>
+        <section className="card p-4 lg:col-span-2">
+          <SectionTitle>Calendário de hunts</SectionTitle>
+          <HuntCalendar
+            sessions={sessions}
+            month={month}
+            monthHref={(mes) => href({ ...cur, mes })}
+            dayHref={(dia) => {
+              const q = new URLSearchParams({ dia });
+              if (kind) q.set("tipo", kind);
+              if (character) q.set("char", String(character));
+              return `/sessoes?${q}`;
+            }}
+          />
+        </section>
+      </div>
 
       <div className="grid gap-6 lg:grid-cols-5">
         <section className={`card p-4 ${items.length > 0 ? "lg:col-span-3" : "lg:col-span-5"}`}>
@@ -201,6 +294,7 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searc
                     </div>
                     <div className="text-xs text-onSurface/60">
                       {shortDate(s.started_at)} · {hours(s.duration_min)}
+                      {s.character_name && !character && <> · {s.character_name}</>}
                       {s.kind === "pt" && (
                         <>
                           {" · "}

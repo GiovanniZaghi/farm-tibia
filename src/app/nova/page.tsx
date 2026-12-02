@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
 import { requireUser } from "@/lib/auth";
-import { getMyChars } from "@/lib/queries";
+import { getCharacters, getLastServiceCharacter, getMyChars } from "@/lib/queries";
 import { NewSplitForm } from "@/components/new-split-form";
 import { PageSkeleton } from "@/components/ui";
 
@@ -24,6 +24,17 @@ export default function NovaPage() {
 async function Form() {
   await connection();
   const user = await requireUser();
-  const myChars = await getMyChars(user.id);
-  return <NewSplitForm myChars={myChars} username={user.username} />;
+  const [myChars, characters, lastServiceChar] = await Promise.all([
+    getMyChars(user.id),
+    getCharacters(user.id),
+    getLastServiceCharacter(user.id),
+  ]);
+  return (
+    <NewSplitForm
+      myChars={myChars}
+      username={user.username}
+      characters={characters.map(({ id, name, kind }) => ({ id, name, kind }))}
+      lastServiceChar={lastServiceChar}
+    />
+  );
 }

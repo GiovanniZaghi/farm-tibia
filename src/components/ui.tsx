@@ -78,6 +78,19 @@ export function MonsterButton({
   );
 }
 
+/** Tipo do personagem: main (amarelo) ou service (azul/roxo). */
+export function CharKindBadge({ kind }: { kind: "main" | "service" }) {
+  return kind === "main" ? (
+    <span className="rounded bg-alert/25 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#92400e] dark:text-alert">
+      main
+    </span>
+  ) : (
+    <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-primary dark:text-primaryHighlight">
+      service
+    </span>
+  );
+}
+
 export function Skeleton({ className = "" }: { className?: string }) {
   return <div className={`animate-pulse rounded-md bg-onSurface/10 ${className}`} />;
 }

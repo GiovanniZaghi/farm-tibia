@@ -123,6 +123,17 @@ CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id);
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'service';
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS my_member TEXT;
 UPDATE sessions SET kind = 'pt' WHERE kind = 'service' AND EXISTS (SELECT 1 FROM session_party_members p WHERE p.session_id = sessions.id);
+-- Personagens do usuário: main ou service. Cada split pode ficar vinculado a um deles.
+CREATE TABLE IF NOT EXISTS characters (
+  id         SERIAL PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name       TEXT    NOT NULL,
+  kind       TEXT    NOT NULL DEFAULT 'main' CHECK (kind IN ('main', 'service')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS characters_user_name ON characters (user_id, lower(name));
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS character_id INTEGER REFERENCES characters(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_sessions_character ON sessions (character_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions (started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_session_monsters_name ON session_monsters (name);
 CREATE INDEX IF NOT EXISTS idx_session_items_name ON session_items (name);
