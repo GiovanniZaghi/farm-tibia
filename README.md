@@ -12,6 +12,16 @@ npm run dev        # http://localhost:3000
 Banco: `DATABASE_URL` em `.env.local` (padrão `postgres://postgres:postgres@localhost:5432/spliter_tibia`).
 As tabelas são criadas sozinhas na primeira requisição.
 
+## Deploy na Vercel (banco Neon)
+
+1. Suba o projeto para um repositório no GitHub e importe na Vercel (framework: Next.js, nada a configurar).
+2. Conecte o banco Neon ao projeto (Storage → Connect). A integração cria `DATABASE_URL` sozinha —
+   confira em Settings → Environment Variables (Production e Preview).
+3. Deploy. As tabelas são criadas no primeiro acesso (com lock no banco, então cold starts em paralelo não brigam).
+
+Na Vercel o cookie de login já sai como `secure` (HTTPS). Nunca coloque a URL do Neon em arquivo versionado:
+`.env*` está no `.gitignore`.
+
 ## Contas
 
 Cadastro com username + senha (`/cadastro`), login em `/login`. Cada split fica vinculado ao usuário que o salvou;
@@ -29,6 +39,19 @@ Para servir por HTTPS, defina `COOKIE_SECURE=true`.
 - `session_party_members`: loot/supplies/balance de cada jogador (party hunt).
 
 Split repetido é bloqueado (hash do texto).
+
+## Farm/Service x Farm/PT
+
+O tipo vem do split colado:
+
+- **farm/service**: Hunting Session Analyser (tem "Killed Monsters"/"Looted Items"). Seu lucro = balance.
+- **farm/pt**: Party Hunt Analyser (tem a lista de jogadores). Cada jogador recupera o que gastou em supplies
+  e o lucro total (balance da PT) é dividido igualmente. Quem ficou com mais loot do que
+  `supplies + lucro` transfere a diferença para quem ficou com menos (o 1 gp que sobra da divisão fica com o leader).
+
+Num split de PT você escolhe qual char é você (o site lembra os chars que você já usou e também
+reconhece um char com o mesmo nome do seu username). Com isso o dashboard mostra quanto te devem e quanto você
+deve nas PTs pendentes. Pela API: `POST /api/splits?char=Nome`.
 
 **"A receber"**: soma da sua parte nas sessões ainda não marcadas como recebidas.
 Solo = balance inteiro; party = balance ÷ número de jogadores.

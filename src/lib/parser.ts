@@ -198,19 +198,62 @@ export function parseSplit(text: string): ParsedSplit {
   return result;
 }
 
-/** Quanto cada um deve receber e quem transfere para quem (party hunt). */
-export function computeTransfers(members: { name: string; balance: number }[]) {
-  if (members.length < 2) return { share: 0, transfers: [] as Transfer[] };
+export type FarmKind = "service" | "pt";
+
+/** Party Hunt => farm/pt; Hunting Session Analyser => farm/service. */
+export function kindOf(p: { members: unknown[] }): FarmKind {
+  return p.members.length > 0 ? "pt" : "service";
+}
+
+export interface Transfer {
+  from: string;
+  to: string;
+  amount: number;
+}
+
+export interface MemberSplit {
+  name: string;
+  isLeader: boolean;
+  loot: number;
+  supplies: number; // o que gastou
+  balance: number; // loot - supplies
+  profit: number; // parte do lucro (lucro total / n)
+  keeps: number; // com quanto deve ficar no fim: supplies devolvidos + lucro
+  transfer: number; // > 0 recebe, < 0 paga
+}
+
+/**
+ * Divide a party: cada um recupera o que gastou em supplies e o lucro (balance total) é dividido igualmente.
+ * Quem pegou mais loot do que isso transfere a diferença para quem pegou menos.
+ */
+export function splitParty(
+  members: { name: string; balance: number; loot?: number; supplies?: number; isLeader?: boolean; is_leader?: boolean }[],
+) {
+  const n = members.length;
   const total = members.reduce((s, m) => s + m.balance, 0);
-  const share = Math.floor(total / members.length);
-  const payers = members
-    .map((m) => ({ name: m.name, amount: m.balance - share }))
-    .filter((m) => m.amount > 0)
-    .sort((a, b) => b.amount - a.amount);
-  const receivers = members
-    .map((m) => ({ name: m.name, amount: share - m.balance }))
-    .filter((m) => m.amount > 0)
-    .sort((a, b) => b.amount - a.amount);
+  const base = n ? Math.floor(total / n) : 0;
+  const remainder = n ? total - base * n : 0; // gp que sobra da divisão fica com os primeiros (leader primeiro)
+
+  const ordered = [...members].sort((a, b) => Number(!!(b.isLeader ?? b.is_leader)) - Number(!!(a.isLeader ?? a.is_leader)));
+  const rows: MemberSplit[] = ordered.map((m, i) => {
+    const profit = base + (i < remainder ? 1 : 0);
+    const supplies = m.supplies ?? 0;
+    return {
+      name: m.name,
+      isLeader: !!(m.isLeader ?? m.is_leader),
+      loot: m.loot ?? 0,
+      supplies,
+      balance: m.balance,
+      profit,
+      keeps: supplies + profit,
+      transfer: profit - m.balance,
+    };
+  });
+
+  const payers = rows.filter((r) => r.transfer < 0).map((r) => ({ name: r.name, amount: -r.transfer }));
+  const receivers = rows.filter((r) => r.transfer > 0).map((r) => ({ name: r.name, amount: r.transfer }));
+  payers.sort((a, b) => b.amount - a.amount);
+  receivers.sort((a, b) => b.amount - a.amount);
 
   const transfers: Transfer[] = [];
   let i = 0;
@@ -223,11 +266,6 @@ export function computeTransfers(members: { name: string; balance: number }[]) {
     if (payers[i].amount === 0) i++;
     if (receivers[j].amount === 0) j++;
   }
-  return { share, transfers };
-}
 
-export interface Transfer {
-  from: string;
-  to: string;
-  amount: number;
+  return { totalProfit: total, share: base, members: rows, transfers };
 }

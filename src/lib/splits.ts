@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { pool, ensureSchema } from "./db";
-import { parseSplit, type ParsedSplit } from "./parser";
+import { kindOf, parseSplit, type ParsedSplit } from "./parser";
 
 export type SaveResult = { ok: true; id: number } | { ok: false; error: string; id?: number };
 
@@ -10,7 +10,11 @@ function hashOf(text: string) {
   return createHash("sha256").update(normalized).digest("hex");
 }
 
-export async function saveSplit(userId: number, text: string, notes?: string): Promise<SaveResult> {
+export async function saveSplit(
+  userId: number,
+  text: string,
+  opts: { notes?: string; myMember?: string | null } = {},
+): Promise<SaveResult> {
   let p: ParsedSplit;
   try {
     p = parseSplit(text);
@@ -25,6 +29,29 @@ export async function saveSplit(userId: number, text: string, notes?: string): P
     return { ok: false, error: "Esse split já foi salvo antes.", id: dup.rows[0].id };
   }
 
+  const kind = kindOf(p);
+  const memberNames = p.members.map((m) => m.name);
+  let myMember: string | null = null;
+  if (kind === "pt") {
+    if (opts.myMember && memberNames.includes(opts.myMember)) {
+      myMember = opts.myMember;
+    } else {
+      // Não informado: tenta um char que você já usou antes em outra PT.
+      const prev = await pool.query<{ my_member: string }>(
+        `SELECT my_member FROM sessions WHERE user_id = $1 AND my_member = ANY($2::text[])
+         ORDER BY id DESC LIMIT 1`,
+        [userId, memberNames],
+      );
+      myMember = prev.rows[0]?.my_member ?? null;
+      if (!myMember) {
+        // Ou um char com o mesmo nome do seu username.
+        const u = await pool.query<{ username: string }>("SELECT username FROM users WHERE id = $1", [userId]);
+        const un = u.rows[0]?.username.toLowerCase();
+        myMember = memberNames.find((n) => n.toLowerCase() === un) ?? null;
+      }
+    }
+  }
+
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -32,13 +59,13 @@ export async function saveSplit(userId: number, text: string, notes?: string): P
     const { rows } = await client.query<{ id: number }>(
       `INSERT INTO sessions (started_at, ended_at, duration_min, loot, supplies, balance,
          raw_xp, xp, raw_xp_h, xp_h, damage, damage_h, healing, healing_h,
-         loot_type, party_size, extra, notes, raw_text, content_hash, user_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+         loot_type, party_size, extra, notes, raw_text, content_hash, user_id, kind, my_member)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
        RETURNING id`,
       [
         p.startedAt, p.endedAt, p.durationMin, p.loot, p.supplies, p.balance,
         p.rawXp, p.xp, p.rawXpH, p.xpH, p.damage, p.damageH, p.healing, p.healingH,
-        p.lootType, partySize, JSON.stringify(p.extra), notes?.trim() || null, text, hash, userId,
+        p.lootType, partySize, JSON.stringify(p.extra), opts.notes?.trim() || null, text, hash, userId, kind, myMember,
       ],
     );
     const id = rows[0].id;

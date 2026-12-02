@@ -1,12 +1,14 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { connection } from "next/server";
-import { Clock, Coins, Package, Swords, TrendingUp, FlaskConical, Plus, X } from "lucide-react";
+import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Clock, Coins, Package, Swords, TrendingUp, FlaskConical, Plus, X } from "lucide-react";
 import { requireUser } from "@/lib/auth";
-import { getItemTotals, getMonsterTotals, getSessions, getSummary } from "@/lib/queries";
+import { getItemTotals, getKindCounts, getMonsterTotals, getSessions, getSummary, parseKind } from "@/lib/queries";
+import type { FarmKind } from "@/lib/parser";
 import { gold, hours, kk, shortDate, titleCase } from "@/lib/format";
 import { BalanceChart, type ChartPoint } from "@/components/balance-chart";
 import { MarkAllReceivedButton, ReceivedToggle } from "@/components/session-actions";
+import { KindBadge, TransferBadge } from "@/components/party-split";
 import { MonsterButton, PageSkeleton, SectionTitle, StatTile } from "@/components/ui";
 import { TibiaIcon } from "@/components/tibia-icon";
 
@@ -18,67 +20,127 @@ export default function Home({ searchParams }: PageProps<"/">) {
   );
 }
 
+function href(kind?: FarmKind, monster?: string) {
+  const q = new URLSearchParams();
+  if (kind) q.set("tipo", kind);
+  if (monster) q.set("monstro", monster);
+  const s = q.toString();
+  return s ? `/?${s}` : "/";
+}
+
 async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searchParams"] }) {
   await connection();
   const user = await requireUser();
   const sp = await searchParams;
   const monster = typeof sp.monstro === "string" && sp.monstro ? sp.monstro.toLowerCase() : undefined;
+  const kind = parseKind(sp.tipo);
+  const filters = { monster, kind };
 
-  const [summary, monsters, sessions, items] = await Promise.all([
-    getSummary(user.id, monster),
-    getMonsterTotals(user.id),
-    getSessions(user.id, { monster }),
-    getItemTotals(user.id, monster),
+  const [summary, counts, monsters, sessions, items] = await Promise.all([
+    getSummary(user.id, filters),
+    getKindCounts(user.id),
+    getMonsterTotals(user.id, { kind }),
+    getSessions(user.id, filters),
+    getItemTotals(user.id, filters),
   ]);
 
-  if (summary.sessions === 0 && !monster) return <EmptyState />;
+  if (counts.service + counts.pt === 0) return <EmptyState />;
 
   const perHour = summary.minutes > 0 ? (summary.share / summary.minutes) * 60 : 0;
   const chart = buildChart([...sessions].reverse()).slice(-40);
+  const showPt = kind !== "service" && counts.pt > 0;
+
+  const tabs: { key?: FarmKind; label: string; n: number }[] = [
+    { key: undefined, label: "Todos", n: counts.service + counts.pt },
+    { key: "service", label: "Farm / Service", n: counts.service },
+    { key: "pt", label: "Farm / PT", n: counts.pt },
+  ];
 
   return (
     <div className="flex flex-col gap-6">
+      {/* Abas: tipo de farm */}
+      <nav className="flex flex-wrap gap-2">
+        {tabs.map((t) => (
+          <Link
+            key={t.label}
+            href={href(t.key, t.key === "pt" ? undefined : monster)}
+            scroll={false}
+            className={`rounded-full px-4 py-1.5 text-sm font-medium transition ${
+              kind === t.key ? "bg-primary text-onPrimary shadow" : "bg-surface shadow-sm hover:bg-primary/10"
+            }`}
+          >
+            {t.label} <span className="opacity-70">({t.n})</span>
+          </Link>
+        ))}
+      </nav>
+
       {/* Destaque: quanto falta receber */}
       <section className="flex flex-col gap-4 rounded-md bg-primary p-6 text-onPrimary shadow-lg md:flex-row md:items-end md:justify-between">
         <div>
           <div className="text-sm font-medium uppercase tracking-wider opacity-80">
-            Você tem para receber{monster && <> · {titleCase(monster)}</>}
+            Lucro para receber
+            {kind && <> · {kind === "pt" ? "Farm/PT" : "Farm/Service"}</>}
+            {monster && <> · {titleCase(monster)}</>}
           </div>
           <div className="text-5xl font-bold tracking-tight">{kk(summary.toReceive)}</div>
           <div className="mt-1 text-sm opacity-80">
             {gold(summary.toReceive)} gp em {summary.pendingSessions} split{summary.pendingSessions === 1 ? "" : "s"} pendente
             {summary.pendingSessions === 1 ? "" : "s"} · já recebido {kk(summary.received)}
           </div>
+          {showPt && (summary.transferIn > 0 || summary.transferOut > 0) && (
+            <div className="mt-3 flex flex-wrap gap-2 text-sm">
+              <span className="inline-flex items-center gap-1.5 rounded-md bg-onPrimary/15 px-3 py-1.5">
+                <ArrowDownLeft className="h-4 w-4" /> PT: te devem <b>{kk(summary.transferIn)}</b>
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-md bg-onPrimary/15 px-3 py-1.5">
+                <ArrowUpRight className="h-4 w-4" /> PT: você deve <b>{kk(summary.transferOut)}</b>
+              </span>
+            </div>
+          )}
         </div>
         <MarkAllReceivedButton disabled={summary.pendingSessions === 0} />
       </section>
 
-      {/* Filtro por monstro: botões com ícone */}
-      <section>
-        <SectionTitle
-          right={
-            monster && (
-              <Link href="/" scroll={false} className="inline-flex items-center gap-1 text-xs font-bold uppercase text-primary dark:text-primaryHighlight">
-                <X className="h-3.5 w-3.5" /> Limpar filtro
-              </Link>
-            )
-          }
-        >
-          Filtrar por monstro
-        </SectionTitle>
-        <div className="custom-scroll flex gap-3 overflow-x-auto pb-2">
-          {monsters.map((m) => (
-            <MonsterButton
-              key={m.name}
-              name={m.name}
-              kills={m.kills}
-              share={m.share}
-              active={monster === m.name}
-              href={monster === m.name ? "/" : `/?monstro=${encodeURIComponent(m.name)}`}
-            />
-          ))}
+      {showPt && summary.ptWithoutChar > 0 && (
+        <div className="flex items-center gap-2 rounded-md bg-alert/20 px-4 py-3 text-sm">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-alert" />
+          {summary.ptWithoutChar} split{summary.ptWithoutChar === 1 ? "" : "s"} de PT sem o seu char definido — abra a sessão e
+          escolha qual char é você para calcular o acerto.
         </div>
-      </section>
+      )}
+
+      {/* Filtro por monstro: botões com ícone (só existem em splits de service) */}
+      {kind !== "pt" && monsters.length > 0 && (
+        <section>
+          <SectionTitle
+            right={
+              monster && (
+                <Link
+                  href={href(kind)}
+                  scroll={false}
+                  className="inline-flex items-center gap-1 text-xs font-bold uppercase text-primary dark:text-primaryHighlight"
+                >
+                  <X className="h-3.5 w-3.5" /> Limpar filtro
+                </Link>
+              )
+            }
+          >
+            Filtrar por monstro
+          </SectionTitle>
+          <div className="custom-scroll flex gap-3 overflow-x-auto pb-2">
+            {monsters.map((m) => (
+              <MonsterButton
+                key={m.name}
+                name={m.name}
+                kills={m.kills}
+                share={m.share}
+                active={monster === m.name}
+                href={monster === m.name ? href(kind) : href(kind, m.name)}
+              />
+            ))}
+          </div>
+        </section>
+      )}
 
       <section className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-6">
         <StatTile label="Sessões" value={String(summary.sessions)} icon={<Swords className="h-3.5 w-3.5" />} />
@@ -86,22 +148,22 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searc
         <StatTile label="Loot" value={kk(summary.loot)} sub={gold(summary.loot)} icon={<Package className="h-3.5 w-3.5" />} />
         <StatTile label="Supplies" value={kk(summary.supplies)} sub={gold(summary.supplies)} icon={<FlaskConical className="h-3.5 w-3.5" />} />
         <StatTile
-          label="Balance"
+          label="Seu lucro"
           value={kk(summary.share)}
           sub={gold(summary.share)}
           tone={summary.share >= 0 ? "green" : "red"}
           icon={<Coins className="h-3.5 w-3.5" />}
         />
-        <StatTile label="Lucro/hora" value={kk(perHour)} sub="média da sua parte" icon={<TrendingUp className="h-3.5 w-3.5" />} />
+        <StatTile label="Lucro/hora" value={kk(perHour)} sub="média do seu lucro" icon={<TrendingUp className="h-3.5 w-3.5" />} />
       </section>
 
       <section className="card p-4">
-        <SectionTitle>Sua parte por sessão</SectionTitle>
+        <SectionTitle>Seu lucro por sessão</SectionTitle>
         <BalanceChart data={chart} />
       </section>
 
       <div className="grid gap-6 lg:grid-cols-5">
-        <section className="card p-4 lg:col-span-3">
+        <section className={`card p-4 ${items.length > 0 ? "lg:col-span-3" : "lg:col-span-5"}`}>
           <SectionTitle
             right={
               <Link href="/sessoes" className="text-xs font-bold uppercase text-primary dark:text-primaryHighlight">
@@ -116,49 +178,67 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searc
               <li key={s.id} className="flex items-center gap-2 rounded-md pr-2 transition hover:bg-primary/5">
                 <Link href={`/sessoes/${s.id}`} className="flex min-w-0 flex-1 items-center gap-3 px-2 py-2.5">
                   <div className="flex -space-x-2">
-                    {s.monsters.slice(0, 3).map((m) => (
-                      <span key={m.name} className="rounded-full bg-background p-0.5">
-                        <TibiaIcon name={m.name} kind="monster" size={28} />
+                    {s.kind === "pt" ? (
+                      <span className="flex h-8 w-8 items-center justify-center rounded-full bg-rare/20 text-xs font-bold text-rare">
+                        {s.party_size}
                       </span>
-                    ))}
+                    ) : (
+                      s.monsters.slice(0, 3).map((m) => (
+                        <span key={m.name} className="rounded-full bg-background p-0.5">
+                          <TibiaIcon name={m.name} kind="monster" size={28} />
+                        </span>
+                      ))
+                    )}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-medium">
-                      {s.monsters.slice(0, 2).map((m) => titleCase(m.name)).join(", ") || "Sessão"}
-                      {s.party_size > 1 && <span className="ml-1 text-xs text-onSurface/60">(party {s.party_size})</span>}
+                    <div className="flex items-center gap-2 truncate text-sm font-medium">
+                      <KindBadge kind={s.kind} />
+                      <span className="truncate">
+                        {s.kind === "pt"
+                          ? s.member_names.join(", ")
+                          : s.monsters.slice(0, 2).map((m) => titleCase(m.name)).join(", ") || "Sessão"}
+                      </span>
                     </div>
                     <div className="text-xs text-onSurface/60">
                       {shortDate(s.started_at)} · {hours(s.duration_min)}
+                      {s.kind === "pt" && (
+                        <>
+                          {" · "}
+                          {s.my_member ? <TransferBadge value={s.my_transfer} short /> : "escolha seu char"}
+                        </>
+                      )}
                     </div>
                   </div>
                   <div className={`text-right text-sm font-bold ${s.share < 0 ? "text-red" : ""}`}>{kk(s.share)}</div>
                 </Link>
-                <ReceivedToggle id={s.id} received={s.received} />
+                <ReceivedToggle id={s.id} received={s.received} kind={s.kind} />
               </li>
             ))}
           </ul>
         </section>
 
-        <section className="card p-4 lg:col-span-2">
-          <SectionTitle
-            right={
-              <Link href="/itens" className="text-xs font-bold uppercase text-primary dark:text-primaryHighlight">
-                Ver todos
-              </Link>
-            }
-          >
-            Itens mais dropados
-          </SectionTitle>
-          <ul className="flex flex-col gap-1">
-            {items.slice(0, 12).map((i) => (
-              <li key={i.name} className="flex items-center gap-3 rounded-md px-2 py-1 hover:bg-primary/5">
-                <TibiaIcon name={i.name} kind="item" size={32} />
-                <span className="flex-1 truncate text-sm">{titleCase(i.name)}</span>
-                <span className="text-sm font-bold">{i.count.toLocaleString("pt-BR")}x</span>
-              </li>
-            ))}
-          </ul>
-        </section>
+        {items.length > 0 && (
+          <section className="card p-4 lg:col-span-2">
+            <SectionTitle
+              right={
+                <Link href="/itens" className="text-xs font-bold uppercase text-primary dark:text-primaryHighlight">
+                  Ver todos
+                </Link>
+              }
+            >
+              Itens mais dropados
+            </SectionTitle>
+            <ul className="flex flex-col gap-1">
+              {items.slice(0, 12).map((i) => (
+                <li key={i.name} className="flex items-center gap-3 rounded-md px-2 py-1 hover:bg-primary/5">
+                  <TibiaIcon name={i.name} kind="item" size={32} />
+                  <span className="flex-1 truncate text-sm">{titleCase(i.name)}</span>
+                  <span className="text-sm font-bold">{i.count.toLocaleString("pt-BR")}x</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
       </div>
     </div>
   );
@@ -184,8 +264,8 @@ function EmptyState() {
       <Coins className="h-12 w-12 text-alert" />
       <h1 className="text-2xl font-bold">Nenhum split salvo ainda</h1>
       <p className="text-sm text-onSurface/70">
-        Cole o loot split do Hunting Session Analyser e eu vou acumulando tudo: loot, supplies, balance, horas,
-        monstros e itens — e te digo quantos kk&apos;s você tem pra receber.
+        Cole o split do Hunting Session Analyser (farm/service) ou do Party Hunt (farm/pt) e eu vou acumulando tudo: loot,
+        supplies, balance, horas, monstros e itens — e te digo quantos kk&apos;s você tem pra receber.
       </p>
       <Link
         href="/nova"

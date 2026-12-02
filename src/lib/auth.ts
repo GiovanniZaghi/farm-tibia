@@ -45,7 +45,8 @@ export async function startSession(userId: number) {
   (await cookies()).set(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.COOKIE_SECURE === "true",
+    // Na Vercel é sempre HTTPS; localmente (http://localhost) o cookie não pode ser secure.
+    secure: process.env.COOKIE_SECURE === "true" || !!process.env.VERCEL,
     path: "/",
     expires,
   });

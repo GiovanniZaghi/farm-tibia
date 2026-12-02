@@ -3,9 +3,9 @@
 import { useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Check, CircleDollarSign, Trash2, CheckCheck } from "lucide-react";
-import { deleteSessionAction, markAllReceivedAction, toggleReceivedAction } from "@/app/actions";
+import { deleteSessionAction, markAllReceivedAction, setMyMemberAction, toggleReceivedAction } from "@/app/actions";
 
-export function ReceivedToggle({ id, received }: { id: number; received: boolean }) {
+export function ReceivedToggle({ id, received, kind }: { id: number; received: boolean; kind?: "service" | "pt" }) {
   const [pending, start] = useTransition();
   return (
     <button
@@ -15,7 +15,7 @@ export function ReceivedToggle({ id, received }: { id: number; received: boolean
         e.stopPropagation();
         start(() => toggleReceivedAction(id, !received));
       }}
-      title={received ? "Marcar como pendente" : "Marcar como recebido"}
+      title={received ? "Marcar como pendente" : kind === "pt" ? "Marcar PT como acertada" : "Marcar como recebido"}
       className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold uppercase tracking-wide transition disabled:opacity-50 ${
         received
           ? "bg-green/15 text-green hover:bg-green/25 dark:text-greenHighlight"
@@ -23,7 +23,7 @@ export function ReceivedToggle({ id, received }: { id: number; received: boolean
       }`}
     >
       {received ? <Check className="h-3.5 w-3.5" /> : <CircleDollarSign className="h-3.5 w-3.5" />}
-      {received ? "Recebido" : "A receber"}
+      {kind === "pt" ? (received ? "Acertado" : "Pendente") : received ? "Recebido" : "A receber"}
     </button>
   );
 }
@@ -64,5 +64,30 @@ export function MarkAllReceivedButton({ disabled }: { disabled?: boolean }) {
     >
       <CheckCheck className="h-4 w-4" /> Marcar tudo como recebido
     </button>
+  );
+}
+
+export function MyCharSelect({ id, current, options }: { id: number; current: string | null; options: string[] }) {
+  const [pending, start] = useTransition();
+  return (
+    <label className="flex items-center gap-2 text-xs font-medium">
+      Seu char:
+      <select
+        disabled={pending}
+        value={current ?? ""}
+        onChange={(e) => {
+          const v = e.target.value || null;
+          start(() => setMyMemberAction(id, v));
+        }}
+        className="rounded-md border border-separator/50 bg-background px-2 py-1 text-sm outline-none focus:border-primary disabled:opacity-50"
+      >
+        <option value="">— escolha —</option>
+        {options.map((o) => (
+          <option key={o} value={o}>
+            {o}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }

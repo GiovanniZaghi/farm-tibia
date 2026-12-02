@@ -1,13 +1,46 @@
 import "server-only";
 import { query } from "./db";
+import type { FarmKind } from "./parser";
 
-/** Parte do jogador: solo = balance inteiro; party = balance dividido igualmente. */
+/** Sua parte do lucro: service = balance inteiro; pt = lucro total dividido igualmente. */
 const SHARE = "(s.balance / GREATEST(s.party_size, 1))";
 
-function monsterFilter(monster: string | undefined, params: unknown[]) {
-  if (!monster) return "";
-  params.push(monster.toLowerCase());
-  return `AND EXISTS (SELECT 1 FROM session_monsters fm WHERE fm.session_id = s.id AND fm.name = $${params.length})`;
+/**
+ * Só PT: quanto você recebe (+) ou paga (-) para acertar a party.
+ * = sua parte do lucro - o balance que ficou com o seu char. NULL se não souber qual é o seu char.
+ */
+const MY_TRANSFER = `(SELECT ${SHARE} - pm.balance FROM session_party_members pm
+                      WHERE pm.session_id = s.id AND pm.name = s.my_member)`;
+
+/** No resumo, PT conta só o loot/supplies do seu char (ou a média por pessoa se o char não estiver definido). */
+function mine(col: "loot" | "supplies") {
+  return `(CASE WHEN s.kind = 'pt' THEN COALESCE(
+            (SELECT pm.${col} FROM session_party_members pm WHERE pm.session_id = s.id AND pm.name = s.my_member),
+            s.${col} / GREATEST(s.party_size, 1))
+          ELSE s.${col} END)`;
+}
+
+export interface Filters {
+  monster?: string;
+  kind?: FarmKind;
+}
+
+function where(userId: number, f: Filters, params: unknown[]) {
+  params.push(userId);
+  let sql = `s.user_id = $${params.length}`;
+  if (f.monster) {
+    params.push(f.monster.toLowerCase());
+    sql += ` AND EXISTS (SELECT 1 FROM session_monsters fm WHERE fm.session_id = s.id AND fm.name = $${params.length})`;
+  }
+  if (f.kind) {
+    params.push(f.kind);
+    sql += ` AND s.kind = $${params.length}`;
+  }
+  return sql;
+}
+
+export function parseKind(v: unknown): FarmKind | undefined {
+  return v === "service" || v === "pt" ? v : undefined;
 }
 
 export interface Summary {
@@ -20,26 +53,42 @@ export interface Summary {
   toReceive: number;
   received: number;
   pendingSessions: number;
+  transferIn: number; // PT: total que os outros têm que te passar (pendente)
+  transferOut: number; // PT: total que você tem que passar (pendente)
+  ptWithoutChar: number; // PTs sem "meu char" definido
 }
 
-export async function getSummary(userId: number, monster?: string): Promise<Summary> {
-  const params: unknown[] = [userId];
+export async function getSummary(userId: number, f: Filters = {}): Promise<Summary> {
+  const params: unknown[] = [];
   const [row] = await query<Summary>(
     `SELECT
-       COUNT(*)::int                                                  AS sessions,
-       COALESCE(SUM(s.duration_min), 0)::int                          AS minutes,
-       COALESCE(SUM(s.loot), 0)                                       AS loot,
-       COALESCE(SUM(s.supplies), 0)                                   AS supplies,
-       COALESCE(SUM(s.balance), 0)                                    AS balance,
-       COALESCE(SUM(${SHARE}), 0)                                     AS share,
-       COALESCE(SUM(${SHARE}) FILTER (WHERE NOT s.received), 0)       AS "toReceive",
-       COALESCE(SUM(${SHARE}) FILTER (WHERE s.received), 0)           AS received,
-       COUNT(*) FILTER (WHERE NOT s.received)::int                    AS "pendingSessions"
+       COUNT(*)::int                                                    AS sessions,
+       COALESCE(SUM(s.duration_min), 0)::int                            AS minutes,
+       COALESCE(SUM(${mine("loot")}), 0)                                AS loot,
+       COALESCE(SUM(${mine("supplies")}), 0)                            AS supplies,
+       COALESCE(SUM(s.balance), 0)                                      AS balance,
+       COALESCE(SUM(${SHARE}), 0)                                       AS share,
+       COALESCE(SUM(${SHARE}) FILTER (WHERE NOT s.received), 0)         AS "toReceive",
+       COALESCE(SUM(${SHARE}) FILTER (WHERE s.received), 0)             AS received,
+       COUNT(*) FILTER (WHERE NOT s.received)::int                      AS "pendingSessions",
+       COALESCE(SUM(GREATEST(${MY_TRANSFER}, 0)) FILTER (WHERE NOT s.received AND s.kind = 'pt'), 0)  AS "transferIn",
+       COALESCE(SUM(GREATEST(-${MY_TRANSFER}, 0)) FILTER (WHERE NOT s.received AND s.kind = 'pt'), 0) AS "transferOut",
+       COUNT(*) FILTER (WHERE s.kind = 'pt' AND s.my_member IS NULL)::int AS "ptWithoutChar"
      FROM sessions s
-     WHERE s.user_id = $1 ${monsterFilter(monster, params)}`,
+     WHERE ${where(userId, f, params)}`,
     params,
   );
   return row;
+}
+
+export async function getKindCounts(userId: number) {
+  const rows = await query<{ kind: FarmKind; n: number }>(
+    "SELECT kind, COUNT(*)::int AS n FROM sessions WHERE user_id = $1 GROUP BY kind",
+    [userId],
+  );
+  const out = { service: 0, pt: 0 };
+  for (const r of rows) out[r.kind] = r.n;
+  return out;
 }
 
 export interface SessionRow {
@@ -54,24 +103,31 @@ export interface SessionRow {
   party_size: number;
   received: boolean;
   xp: number | null;
+  kind: FarmKind;
+  my_member: string | null;
+  my_transfer: number | null;
+  member_names: string[];
   monsters: { name: string; count: number }[];
 }
 
-export async function getSessions(userId: number, opts: { monster?: string; limit?: number } = {}) {
-  const params: unknown[] = [userId];
-  const filter = monsterFilter(opts.monster, params);
+export async function getSessions(userId: number, f: Filters & { limit?: number } = {}) {
+  const params: unknown[] = [];
+  const w = where(userId, f, params);
   let limit = "";
-  if (opts.limit) {
-    params.push(opts.limit);
+  if (f.limit) {
+    params.push(f.limit);
     limit = `LIMIT $${params.length}`;
   }
   return query<SessionRow>(
     `SELECT s.id, s.started_at, s.ended_at, s.duration_min, s.loot, s.supplies, s.balance,
-            ${SHARE} AS share, s.party_size, s.received, s.xp,
+            ${SHARE} AS share, s.party_size, s.received, s.xp, s.kind, s.my_member,
+            ${MY_TRANSFER} AS my_transfer,
+            COALESCE((SELECT json_agg(pm.name ORDER BY pm.is_leader DESC, pm.name)
+                      FROM session_party_members pm WHERE pm.session_id = s.id), '[]') AS member_names,
             COALESCE((SELECT json_agg(json_build_object('name', m.name, 'count', m.count) ORDER BY m.count DESC)
                       FROM session_monsters m WHERE m.session_id = s.id), '[]') AS monsters
      FROM sessions s
-     WHERE s.user_id = $1 ${filter}
+     WHERE ${w}
      ORDER BY s.started_at DESC NULLS LAST, s.id DESC
      ${limit}`,
     params,
@@ -86,7 +142,8 @@ export interface MonsterTotal {
   share: number;
 }
 
-export async function getMonsterTotals(userId: number) {
+export async function getMonsterTotals(userId: number, f: Filters = {}) {
+  const params: unknown[] = [];
   return query<MonsterTotal>(
     `SELECT m.name,
             SUM(m.count)::int               AS kills,
@@ -95,10 +152,10 @@ export async function getMonsterTotals(userId: number) {
             SUM(${SHARE})                   AS share
      FROM session_monsters m
      JOIN sessions s ON s.id = m.session_id
-     WHERE s.user_id = $1
+     WHERE ${where(userId, { kind: f.kind }, params)}
      GROUP BY m.name
      ORDER BY kills DESC`,
-    [userId],
+    params,
   );
 }
 
@@ -108,20 +165,20 @@ export interface ItemTotal {
   sessions: number;
 }
 
-export async function getItemTotals(userId: number, monster?: string) {
-  const params: unknown[] = [userId];
+export async function getItemTotals(userId: number, f: Filters = {}) {
+  const params: unknown[] = [];
   return query<ItemTotal>(
     `SELECT i.name, SUM(i.count)::int AS count, COUNT(DISTINCT s.id)::int AS sessions
      FROM session_items i
      JOIN sessions s ON s.id = i.session_id
-     WHERE s.user_id = $1 ${monsterFilter(monster, params)}
+     WHERE ${where(userId, f, params)}
      GROUP BY i.name
      ORDER BY count DESC`,
     params,
   );
 }
 
-export interface SessionDetail extends Omit<SessionRow, "monsters"> {
+export interface SessionDetail extends Omit<SessionRow, "monsters" | "member_names"> {
   raw_xp: number | null;
   raw_xp_h: number | null;
   xp_h: number | null;
@@ -149,15 +206,25 @@ export interface SessionDetail extends Omit<SessionRow, "monsters"> {
 
 export async function getSession(userId: number, id: number): Promise<SessionDetail | null> {
   const [row] = await query<SessionDetail>(
-    `SELECT s.*, ${SHARE} AS share,
+    `SELECT s.*, ${SHARE} AS share, ${MY_TRANSFER} AS my_transfer,
        COALESCE((SELECT json_agg(json_build_object('name', m.name, 'count', m.count) ORDER BY m.count DESC)
                  FROM session_monsters m WHERE m.session_id = s.id), '[]') AS monsters,
        COALESCE((SELECT json_agg(json_build_object('name', i.name, 'count', i.count) ORDER BY i.count DESC)
                  FROM session_items i WHERE i.session_id = s.id), '[]') AS items,
-       COALESCE((SELECT json_agg(p ORDER BY p.balance DESC)
+       COALESCE((SELECT json_agg(p ORDER BY p.is_leader DESC, p.balance DESC)
                  FROM session_party_members p WHERE p.session_id = s.id), '[]') AS members
      FROM sessions s WHERE s.id = $1 AND s.user_id = $2`,
     [id, userId],
   );
   return row ?? null;
+}
+
+/** Chars que você já marcou como seus em PTs (para pré-selecionar no próximo split). */
+export async function getMyChars(userId: number) {
+  const rows = await query<{ my_member: string }>(
+    `SELECT my_member FROM sessions WHERE user_id = $1 AND my_member IS NOT NULL
+     GROUP BY my_member ORDER BY MAX(id) DESC`,
+    [userId],
+  );
+  return rows.map((r) => r.my_member);
 }

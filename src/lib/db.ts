@@ -12,13 +12,23 @@ const globalForDb = globalThis as unknown as {
   schemaReady?: Promise<void>;
 };
 
+/**
+ * Local: Postgres da máquina. Vercel: DATABASE_URL vem da integração com o Neon.
+ * O pg já trata sslmode=require como verify-full; deixamos explícito para não poluir o log com aviso.
+ */
+function connectionString() {
+  const url = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/spliter_tibia";
+  return url.replace(/([?&])sslmode=(require|prefer|verify-ca)(?=&|$)/, "$1sslmode=verify-full");
+}
+
 export const pool =
   globalForDb.pgPool ??
   new Pool({
-    connectionString:
-      process.env.DATABASE_URL ??
-      "postgres://postgres:postgres@localhost:5432/spliter_tibia",
-    max: 5,
+    connectionString: connectionString(),
+    // Em serverless cada instância segura poucas conexões e solta logo as ociosas (o pooler do Neon faz o resto).
+    max: process.env.VERCEL ? 3 : 5,
+    idleTimeoutMillis: process.env.VERCEL ? 5_000 : 30_000,
+    connectionTimeoutMillis: 10_000,
   });
 globalForDb.pgPool = pool;
 
@@ -96,14 +106,41 @@ ALTER TABLE sessions ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(i
 ALTER TABLE sessions DROP CONSTRAINT IF EXISTS sessions_content_hash_key;
 CREATE UNIQUE INDEX IF NOT EXISTS sessions_user_hash ON sessions (user_id, content_hash);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id);
+-- Tipo do farm: 'service' (Hunting Session Analyser) ou 'pt' (Party Hunt); my_member = seu char na party.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'service';
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS my_member TEXT;
+UPDATE sessions SET kind = 'pt' WHERE kind = 'service' AND EXISTS (SELECT 1 FROM session_party_members p WHERE p.session_id = sessions.id);
 CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions (started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_session_monsters_name ON session_monsters (name);
 CREATE INDEX IF NOT EXISTS idx_session_items_name ON session_items (name);
 `;
 
+/**
+ * Cria/atualiza as tabelas uma vez por instância. Roda numa transação com advisory lock para que
+ * várias funções subindo ao mesmo tempo (cold start na Vercel) não briguem pelo mesmo CREATE.
+ * Se falhar, tenta de novo na próxima requisição.
+ */
 export function ensureSchema() {
-  globalForDb.schemaReady ??= pool.query(SCHEMA).then(() => undefined);
+  globalForDb.schemaReady ??= migrate().catch((e) => {
+    globalForDb.schemaReady = undefined;
+    throw e;
+  });
   return globalForDb.schemaReady;
+}
+
+async function migrate() {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(717171)");
+    await client.query(SCHEMA);
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
 }
 
 export async function query<T = Record<string, unknown>>(

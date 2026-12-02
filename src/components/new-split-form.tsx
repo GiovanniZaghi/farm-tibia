@@ -6,11 +6,12 @@ import Link from "next/link";
 import { Save, ClipboardPaste, AlertTriangle } from "lucide-react";
 import { previewSplitAction, saveSplitAction } from "@/app/actions";
 import type { ParsedSplit } from "@/lib/parser";
-import { computeTransfers } from "@/lib/parser";
+import { kindOf, splitParty } from "@/lib/parser";
 import { dateTime, gold, hours, kk, titleCase } from "@/lib/format";
 import { TibiaIcon } from "./tibia-icon";
+import { KindBadge, PartySplit, TransferBadge } from "./party-split";
 
-export function NewSplitForm() {
+export function NewSplitForm({ myChars, username }: { myChars: string[]; username: string }) {
   const router = useRouter();
   const [text, setText] = useState("");
   const [notes, setNotes] = useState("");
@@ -18,6 +19,7 @@ export function NewSplitForm() {
   const [error, setError] = useState<string | null>(null);
   const [dupId, setDupId] = useState<number | null>(null);
   const [saving, startSave] = useTransition();
+  const [chosenChar, setChosenChar] = useState<string | null>(null);
 
   function changeText(value: string) {
     setText(value);
@@ -53,7 +55,7 @@ export function NewSplitForm() {
 
   function save() {
     startSave(async () => {
-      const r = await saveSplitAction(text, notes);
+      const r = await saveSplitAction(text, notes, me);
       if (r.ok) {
         router.push(`/sessoes/${r.id}?novo=1`);
       } else {
@@ -63,7 +65,16 @@ export function NewSplitForm() {
     });
   }
 
-  const party = preview && preview.members.length > 1 ? computeTransfers(preview.members) : null;
+  const kind = preview ? kindOf(preview) : null;
+  const names = preview?.members.map((m) => m.name) ?? [];
+  // Seu char: o que você escolheu; senão um que você já usou antes; senão o que bate com seu username.
+  const guess =
+    myChars.find((c) => names.includes(c)) ??
+    names.find((n) => n.toLowerCase() === username.toLowerCase()) ??
+    null;
+  const me = chosenChar && names.includes(chosenChar) ? chosenChar : guess;
+  const party = kind === "pt" && preview ? splitParty(preview.members) : null;
+  const myRow = party?.members.find((m) => m.name === me) ?? null;
   const myShare = preview ? (party ? party.share : preview.balance) : 0;
 
   return (
@@ -121,35 +132,58 @@ export function NewSplitForm() {
           <p className="py-20 text-center text-sm text-onSurface/50">Cole um split para ver o resumo.</p>
         ) : (
           <div className="flex flex-col gap-4">
+            <div className="flex items-center gap-2">
+              {kind && <KindBadge kind={kind} />}
+              <span className="text-xs text-onSurface/60">
+                {kind === "pt" ? `Party Hunt com ${preview.members.length} jogadores` : "Hunting Session Analyser"}
+              </span>
+            </div>
+
             <div className="rounded-md bg-primary p-4 text-onPrimary">
               <div className="text-xs uppercase tracking-wider opacity-80">
-                {party ? `Sua parte (party de ${preview.members.length})` : "Balance da sessão"}
+                {party ? "Seu lucro na PT" : "Balance da sessão"}
               </div>
               <div className="text-3xl font-bold">{kk(myShare)}</div>
               <div className="text-xs opacity-80">{gold(myShare)} gp</div>
+              {myRow && (
+                <div className="mt-2 rounded bg-onPrimary/15 px-2 py-1 text-sm">
+                  Acerto do {myRow.name}: <TransferBadge value={myRow.transfer} plain />
+                </div>
+              )}
             </div>
+
+            {party && (
+              <label className="flex flex-col gap-1 text-sm font-medium">
+                Qual desses chars é você?
+                <select
+                  value={me ?? ""}
+                  onChange={(e) => setChosenChar(e.target.value || null)}
+                  className="rounded-md border border-separator/50 bg-background px-3 py-2 font-normal outline-none focus:border-primary"
+                >
+                  <option value="">— escolha seu char —</option>
+                  {names.map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
 
             <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
               <Stat label="Início" value={dateTime(preview.startedAt)} />
               <Stat label="Duração" value={hours(preview.durationMin)} />
-              <Stat label="Loot" value={gold(preview.loot)} />
-              <Stat label="Supplies" value={gold(preview.supplies)} />
-              <Stat label="Balance" value={gold(preview.balance)} />
+              {!party && (
+                <>
+                  <Stat label="Loot" value={gold(preview.loot)} />
+                  <Stat label="Supplies" value={gold(preview.supplies)} />
+                  <Stat label="Balance" value={gold(preview.balance)} />
+                </>
+              )}
               {preview.xp != null && <Stat label="XP" value={kk(preview.xp)} />}
             </dl>
 
-            {party && party.transfers.length > 0 && (
-              <div>
-                <h3 className="mb-1 text-sm font-bold">Transferências</h3>
-                <ul className="text-sm">
-                  {party.transfers.map((t, i) => (
-                    <li key={i}>
-                      <b>{t.from}</b> → <b>{t.to}</b>: {gold(t.amount)}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
+            {party && preview && <PartySplit members={preview.members} me={me} compact />}
 
             {preview.monsters.length > 0 && (
               <div>

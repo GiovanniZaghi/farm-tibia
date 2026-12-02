@@ -18,9 +18,9 @@ export async function previewSplitAction(text: string): Promise<PreviewResult> {
   }
 }
 
-export async function saveSplitAction(text: string, notes?: string): Promise<SaveResult> {
+export async function saveSplitAction(text: string, notes?: string, myMember?: string | null): Promise<SaveResult> {
   const user = await requireUser();
-  const r = await saveSplit(user.id, text, notes);
+  const r = await saveSplit(user.id, text, { notes, myMember });
   if (r.ok) revalidatePath("/", "layout");
   return r;
 }
@@ -50,5 +50,17 @@ export async function deleteSessionAction(id: number) {
 export async function updateNotesAction(id: number, notes: string) {
   const user = await requireUser();
   await query("UPDATE sessions SET notes = $3 WHERE id = $1 AND user_id = $2", [id, user.id, notes.trim() || null]);
+  revalidatePath("/", "layout");
+}
+
+/** Define qual char da party é você (PT). */
+export async function setMyMemberAction(id: number, name: string | null) {
+  const user = await requireUser();
+  await query(
+    `UPDATE sessions SET my_member = $3
+     WHERE id = $1 AND user_id = $2 AND kind = 'pt'
+       AND ($3::text IS NULL OR EXISTS (SELECT 1 FROM session_party_members p WHERE p.session_id = $1 AND p.name = $3))`,
+    [id, user.id, name || null],
+  );
   revalidatePath("/", "layout");
 }

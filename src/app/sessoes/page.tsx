@@ -2,7 +2,8 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { connection } from "next/server";
 import { requireUser } from "@/lib/auth";
-import { getSessions } from "@/lib/queries";
+import { getSessions, parseKind } from "@/lib/queries";
+import { KindBadge, TransferBadge } from "@/components/party-split";
 import { dateTime, gold, hours, kk, titleCase } from "@/lib/format";
 import { DeleteSessionButton, ReceivedToggle } from "@/components/session-actions";
 import { TibiaIcon } from "@/components/tibia-icon";
@@ -24,7 +25,19 @@ async function SessionsTable({ searchParams }: { searchParams: PageProps<"/sesso
   const user = await requireUser();
   const sp = await searchParams;
   const status = typeof sp.status === "string" ? sp.status : "todas";
-  const all = await getSessions(user.id);
+  const kind = parseKind(sp.tipo);
+  const all = await getSessions(user.id, { kind });
+  const link = (st: string, k: string | undefined) => {
+    const q = new URLSearchParams();
+    if (st !== "todas") q.set("status", st);
+    if (k) q.set("tipo", k);
+    return q.toString() ? `/sessoes?${q}` : "/sessoes";
+  };
+  const kinds = [
+    { key: undefined, label: "Todos os tipos" },
+    { key: "service", label: "Farm / Service" },
+    { key: "pt", label: "Farm / PT" },
+  ];
   const sessions =
     status === "pendentes" ? all.filter((s) => !s.received) : status === "recebidas" ? all.filter((s) => s.received) : all;
 
@@ -36,11 +49,24 @@ async function SessionsTable({ searchParams }: { searchParams: PageProps<"/sesso
 
   return (
     <>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
+        {kinds.map((k) => (
+          <Link
+            key={k.label}
+            href={link(status, k.key)}
+            className={`rounded-md px-3 py-1 text-xs font-bold uppercase tracking-wide transition ${
+              kind === k.key ? "bg-darkerPrimary text-onPrimary" : "bg-surface hover:bg-primary/10"
+            }`}
+          >
+            {k.label}
+          </Link>
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-2">
         {tabs.map((t) => (
           <Link
             key={t.key}
-            href={t.key === "todas" ? "/sessoes" : `/sessoes?status=${t.key}`}
+            href={link(t.key, kind)}
             className={`rounded-full px-4 py-1.5 text-sm font-medium transition ${
               status === t.key ? "bg-primary text-onPrimary shadow" : "bg-surface hover:bg-primary/10"
             }`}
@@ -51,16 +77,18 @@ async function SessionsTable({ searchParams }: { searchParams: PageProps<"/sesso
       </div>
 
       <div className="card custom-scroll overflow-x-auto">
-        <table className="w-full min-w-[820px] text-sm">
+        <table className="w-full min-w-[980px] text-sm">
           <thead className="bg-primary text-left text-xs uppercase tracking-wider text-onPrimary">
             <tr>
               <th className="px-3 py-2.5">Data</th>
-              <th className="px-3 py-2.5">Monstros</th>
+              <th className="px-3 py-2.5">Tipo</th>
+              <th className="px-3 py-2.5">Monstros / Party</th>
               <th className="px-3 py-2.5 text-right">Duração</th>
               <th className="px-3 py-2.5 text-right">Loot</th>
               <th className="px-3 py-2.5 text-right">Supplies</th>
               <th className="px-3 py-2.5 text-right">Balance</th>
-              <th className="px-3 py-2.5 text-right">Sua parte</th>
+              <th className="px-3 py-2.5 text-right">Seu lucro</th>
+              <th className="px-3 py-2.5 text-right">Acerto PT</th>
               <th className="px-3 py-2.5">Status</th>
               <th className="px-3 py-2.5" />
             </tr>
@@ -74,13 +102,16 @@ async function SessionsTable({ searchParams }: { searchParams: PageProps<"/sesso
                   </Link>
                 </td>
                 <td className="px-3 py-2">
+                  <KindBadge kind={s.kind} />
+                </td>
+                <td className="px-3 py-2">
                   <div className="flex items-center gap-1">
+                    {s.kind === "pt" && <span className="max-w-[220px] truncate text-xs">{s.member_names.join(", ")}</span>}
                     {s.monsters.slice(0, 4).map((m) => (
                       <Link key={m.name} href={`/?monstro=${encodeURIComponent(m.name)}`} title={`${m.count}x ${titleCase(m.name)}`}>
                         <TibiaIcon name={m.name} kind="monster" size={28} />
                       </Link>
                     ))}
-                    {s.party_size > 1 && <span className="ml-1 text-xs text-onSurface/60">party {s.party_size}</span>}
                   </div>
                 </td>
                 <td className="px-3 py-2 text-right">{hours(s.duration_min)}</td>
@@ -88,8 +119,11 @@ async function SessionsTable({ searchParams }: { searchParams: PageProps<"/sesso
                 <td className="px-3 py-2 text-right">{gold(s.supplies)}</td>
                 <td className={`px-3 py-2 text-right ${s.balance < 0 ? "text-red" : ""}`}>{gold(s.balance)}</td>
                 <td className={`px-3 py-2 text-right font-bold ${s.share < 0 ? "text-red" : ""}`}>{kk(s.share)}</td>
+                <td className="px-3 py-2 text-right text-xs">
+                  {s.kind === "pt" ? <TransferBadge value={s.my_transfer} short /> : ""}
+                </td>
                 <td className="px-3 py-2">
-                  <ReceivedToggle id={s.id} received={s.received} />
+                  <ReceivedToggle id={s.id} received={s.received} kind={s.kind} />
                 </td>
                 <td className="px-3 py-2 text-right">
                   <DeleteSessionButton id={s.id} />
@@ -98,7 +132,7 @@ async function SessionsTable({ searchParams }: { searchParams: PageProps<"/sesso
             ))}
             {sessions.length === 0 && (
               <tr>
-                <td colSpan={9} className="px-3 py-10 text-center text-onSurface/60">
+                <td colSpan={11} className="px-3 py-10 text-center text-onSurface/60">
                   Nenhuma sessão aqui.
                 </td>
               </tr>
