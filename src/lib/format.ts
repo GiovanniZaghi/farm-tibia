@@ -62,6 +62,11 @@ export function wikiImage(name: string): string {
   return `https://static.wikia.nocookie.net/tibia/images/${h[0]}/${h.slice(0, 2)}/${encodeURIComponent(file)}`;
 }
 
+/** Imagem de item do tibiatrade.gg (mesmo nome de arquivo do wiki). Só tem itens, não criaturas. */
+export function tibiaTradeImage(name: string): string {
+  return `https://tibiatrade.gg/images/item/${encodeURIComponent(wikiFile(name))}`;
+}
+
 /** Mesmo arquivo pelo fandom.com (redireciona para a CDN). Usado como reserva. */
 export function wikiFilePath(name: string): string {
   return `https://tibia.fandom.com/wiki/Special:FilePath/${encodeURIComponent(wikiFile(name))}`;
