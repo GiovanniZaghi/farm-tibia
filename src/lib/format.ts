@@ -1,5 +1,3 @@
-import { md5 } from "./md5";
-
 const nf = new Intl.NumberFormat("pt-BR");
 
 export function gold(n: number | null | undefined): string {
@@ -52,23 +50,17 @@ function wikiFile(name: string) {
   return `${titleCase(name).replace(/ /g, "_")}.gif`;
 }
 
-/**
- * Imagem do TibiaWiki direto da CDN do fandom (static.wikia.nocookie.net). O MediaWiki guarda cada arquivo em
- * /x/xy/Nome.gif, onde "xy" são os 2 primeiros hex do md5 do nome — então dá para montar o link sem passar pelo fandom.com.
- */
-export function wikiImage(name: string): string {
-  const file = wikiFile(name);
-  const h = md5(file);
-  return `https://static.wikia.nocookie.net/tibia/images/${h[0]}/${h.slice(0, 2)}/${encodeURIComponent(file)}`;
-}
-
 /** Imagem de item do tibiatrade.gg (mesmo nome de arquivo do wiki). Só tem itens, não criaturas. */
 export function tibiaTradeImage(name: string): string {
   return `https://tibiatrade.gg/images/item/${encodeURIComponent(wikiFile(name))}`;
 }
 
-/** Mesmo arquivo pelo fandom.com (redireciona para a CDN). Usado como reserva. */
-export function wikiFilePath(name: string): string {
+/**
+ * Imagem do TibiaWiki pelo fandom.com (o navegador segue o redirect até a imagem real).
+ * Não use o link direto da CDN (static.wikia.nocookie.net): sem o redirect ela devolve uma imagem genérica
+ * de "não encontrado" que carrega com sucesso e impede o fallback.
+ */
+export function wikiImage(name: string): string {
   return `https://tibia.fandom.com/wiki/Special:FilePath/${encodeURIComponent(wikiFile(name))}`;
 }
 

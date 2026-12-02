@@ -1,11 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { tibiaLibraryImage, tibiaTradeImage, titleCase, wikiFilePath, wikiImage } from "@/lib/format";
+import { tibiaLibraryImage, tibiaTradeImage, titleCase, wikiImage } from "@/lib/format";
 
 /**
- * Ícone de monstro/item. Item: tibiatrade.gg, depois a CDN do TibiaWiki, depois o link do fandom.
- * Monstro: CDN do TibiaWiki, link do fandom, tibia.com. Se nada carregar, as iniciais.
+ * Ícone de monstro/item. Item: tibiatrade.gg, depois TibiaWiki. Monstro: TibiaWiki, depois tibia.com.
+ * Se nada carregar, as iniciais.
  */
 export function TibiaIcon({
   name,
@@ -19,9 +19,7 @@ export function TibiaIcon({
   className?: string;
 }) {
   const sources =
-    kind === "monster"
-      ? [wikiImage(name), wikiFilePath(name), tibiaLibraryImage(name)]
-      : [tibiaTradeImage(name), wikiImage(name), wikiFilePath(name)];
+    kind === "monster" ? [wikiImage(name), tibiaLibraryImage(name)] : [tibiaTradeImage(name), wikiImage(name)];
   const [idx, setIdx] = useState(0);
   const current = idx;
 
