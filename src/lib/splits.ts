@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import { pool, ensureSchema } from "./db";
+import { getPool, ensureSchema } from "./db";
 import { kindOf, parseSplit, type ParsedSplit } from "./parser";
 
 export type SaveResult = { ok: true; id: number } | { ok: false; error: string; id?: number };
@@ -24,7 +24,7 @@ export async function saveSplit(
 
   await ensureSchema();
   const hash = hashOf(text);
-  const dup = await pool.query<{ id: number }>("SELECT id FROM sessions WHERE content_hash = $1 AND user_id = $2", [hash, userId]);
+  const dup = await getPool().query<{ id: number }>("SELECT id FROM sessions WHERE content_hash = $1 AND user_id = $2", [hash, userId]);
   if (dup.rows[0]) {
     return { ok: false, error: "Esse split já foi salvo antes.", id: dup.rows[0].id };
   }
@@ -37,7 +37,7 @@ export async function saveSplit(
       myMember = opts.myMember;
     } else {
       // Não informado: tenta um char que você já usou antes em outra PT.
-      const prev = await pool.query<{ my_member: string }>(
+      const prev = await getPool().query<{ my_member: string }>(
         `SELECT my_member FROM sessions WHERE user_id = $1 AND my_member = ANY($2::text[])
          ORDER BY id DESC LIMIT 1`,
         [userId, memberNames],
@@ -45,14 +45,14 @@ export async function saveSplit(
       myMember = prev.rows[0]?.my_member ?? null;
       if (!myMember) {
         // Ou um char com o mesmo nome do seu username.
-        const u = await pool.query<{ username: string }>("SELECT username FROM users WHERE id = $1", [userId]);
+        const u = await getPool().query<{ username: string }>("SELECT username FROM users WHERE id = $1", [userId]);
         const un = u.rows[0]?.username.toLowerCase();
         myMember = memberNames.find((n) => n.toLowerCase() === un) ?? null;
       }
     }
   }
 
-  const client = await pool.connect();
+  const client = await getPool().connect();
   try {
     await client.query("BEGIN");
     const partySize = Math.max(p.members.length, 1);

@@ -17,20 +17,33 @@ const globalForDb = globalThis as unknown as {
  * O pg já trata sslmode=require como verify-full; deixamos explícito para não poluir o log com aviso.
  */
 function connectionString() {
-  const url = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/spliter_tibia";
+  // A integração Neon/Vercel cria DATABASE_URL e POSTGRES_URL — ou, se conectada com prefixo, algo como NEON_DATABASE_URL.
+  const prefixed = Object.keys(process.env).find((k) => /_(DATABASE_URL|POSTGRES_URL)$/.test(k));
+  const url =
+    process.env.DATABASE_URL ??
+    process.env.POSTGRES_URL ??
+    (prefixed ? process.env[prefixed] : undefined) ??
+    (process.env.VERCEL ? undefined : "postgres://postgres:postgres@localhost:5432/spliter_tibia");
+  if (!url) {
+    throw new Error(
+      "DATABASE_URL não está configurada na Vercel. Conecte o banco Neon ao projeto (Storage → Connect) " +
+        "ou crie a variável em Settings → Environment Variables, e faça um novo deploy.",
+    );
+  }
   return url.replace(/([?&])sslmode=(require|prefer|verify-ca)(?=&|$)/, "$1sslmode=verify-full");
 }
 
-export const pool =
-  globalForDb.pgPool ??
-  new Pool({
+/** Pool criado no primeiro uso (assim uma variável faltando vira erro claro na requisição, não no import/build). */
+export function getPool(): Pool {
+  globalForDb.pgPool ??= new Pool({
     connectionString: connectionString(),
     // Em serverless cada instância segura poucas conexões e solta logo as ociosas (o pooler do Neon faz o resto).
     max: process.env.VERCEL ? 3 : 5,
     idleTimeoutMillis: process.env.VERCEL ? 5_000 : 30_000,
     connectionTimeoutMillis: 10_000,
   });
-globalForDb.pgPool = pool;
+  return globalForDb.pgPool;
+}
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
@@ -129,7 +142,7 @@ export function ensureSchema() {
 }
 
 async function migrate() {
-  const client = await pool.connect();
+  const client = await getPool().connect();
   try {
     await client.query("BEGIN");
     await client.query("SELECT pg_advisory_xact_lock(717171)");
@@ -148,6 +161,6 @@ export async function query<T = Record<string, unknown>>(
   params: unknown[] = [],
 ): Promise<T[]> {
   await ensureSchema();
-  const res = await pool.query(text, params);
+  const res = await getPool().query(text, params);
   return res.rows as T[];
 }

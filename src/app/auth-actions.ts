@@ -1,7 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { pool, ensureSchema } from "@/lib/db";
+import { getPool, ensureSchema } from "@/lib/db";
 import { endSession, hashPassword, startSession, verifyPassword } from "@/lib/auth";
 
 export type AuthState = { error?: string; username?: string } | undefined;
@@ -21,7 +21,7 @@ export async function signupAction(_prev: AuthState, form: FormData): Promise<Au
 
   await ensureSchema();
   const hash = await hashPassword(password);
-  const client = await pool.connect();
+  const client = await getPool().connect();
   let userId: number;
   try {
     await client.query("BEGIN");
@@ -57,7 +57,7 @@ export async function loginAction(_prev: AuthState, form: FormData): Promise<Aut
   if (!username || !password) return { error: "Preencha username e senha.", username };
 
   await ensureSchema();
-  const { rows } = await pool.query<{ id: number; password_hash: string }>(
+  const { rows } = await getPool().query<{ id: number; password_hash: string }>(
     "SELECT id, password_hash FROM users WHERE lower(username) = lower($1)",
     [username],
   );
