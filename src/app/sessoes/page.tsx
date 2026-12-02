@@ -157,11 +157,25 @@ async function SessionsTable({ searchParams }: { searchParams: PageProps<"/sesso
                 </td>
                 <td className="px-3 py-2">
                   <div className="flex items-center gap-1">
-                    {s.kind === "pt" && <span className="max-w-[220px] truncate text-xs">{s.member_names.join(", ")}</span>}
+                    {s.kind === "pt" && (
+                      <span className="flex max-w-[240px] flex-col text-xs">
+                        <span className="truncate">{s.member_names.join(", ")}</span>
+                        {s.pt_member && (
+                          <span className="text-onSurface/60">
+                            {s.pt_member}: loot {kk(s.pt_loot)} · gastou {kk(s.pt_supplies)}
+                          </span>
+                        )}
+                      </span>
+                    )}
                     {s.monsters.slice(0, 4).map((m) => (
                       <Link key={m.name} href={`/?monstro=${encodeURIComponent(m.name)}`} title={`${m.count}x ${titleCase(m.name)}`}>
                         <TibiaIcon name={m.name} kind="monster" size={28} />
                       </Link>
+                    ))}
+                    {s.bags.map((b, i) => (
+                      <span key={i} title={`Bag: ${b.item}`} className="rounded bg-green/15 p-0.5">
+                        <TibiaIcon name={b.item} kind="item" size={24} />
+                      </span>
                     ))}
                   </div>
                 </td>

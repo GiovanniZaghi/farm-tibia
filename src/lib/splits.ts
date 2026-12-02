@@ -62,7 +62,7 @@ export async function saveSplit(
         myMember = memberNames.find((n) => n.toLowerCase() === un) ?? null;
       }
     }
-    characterId = charByName(myMember)?.id ?? null;
+    characterId = charByName(myMember)?.id ?? (registered ? charByName(registered)?.id ?? null : null);
   } else {
     // Service: o char escolhido no formulário (null = escolheu "sem char").
     // Pela API (não informado): ?char=Nome, ou o único char cadastrado.

@@ -65,7 +65,15 @@ Em **Personagens** você cadastra seus chars (nome + **main** ou **service**). C
 - **farm/pt**: o char da party com o mesmo nome de um personagem cadastrado é vinculado sozinho. Ao cadastrar um char
   novo, as PTs já salvas em que ele aparece passam a ser dele.
 
-No dashboard dá para filtrar por char (`/?char=ID`). O **calendário de hunts** mostra os dias com hunt no mês
+No dashboard dá para filtrar por char (`/?char=ID`). Filtrando por char, as PTs em que ele estava na party entram
+mesmo sem vínculo, e loot, gasto e acerto da PT são os **dele** (não o total da party).
+
+## Bags raras
+
+Na página de cada sessão há a seção **Bags raras** (Bag You Desire da Soul War, Primal Bag). Clicando na bag abre a lista
+de itens possíveis para registrar qual saiu. A bag fica destacada quando a hunt tem monstros daquela área ou quando ela
+veio no loot do split. Itens e monstros de cada bag ficam em `src/lib/bags.ts` (para adicionar outra bag, é só uma entrada
+nova lá). O **calendário de hunts** mostra os dias com hunt no mês
 (verde = lucro, vermelho = prejuízo, cor mais forte = mais kk); clicar num dia abre as sessões daquele dia.
 
 ## API

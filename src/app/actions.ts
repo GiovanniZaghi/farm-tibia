@@ -5,6 +5,7 @@ import { query } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { parseSplit, type ParsedSplit } from "@/lib/parser";
 import { saveSplit, type SaveResult } from "@/lib/splits";
+import { bagById } from "@/lib/bags";
 
 export type PreviewResult = { ok: true; data: ParsedSplit } | { ok: false; error: string };
 export type { SaveResult };
@@ -85,6 +86,31 @@ export async function setSessionCharacterAction(id: number, characterId: number 
   revalidatePath("/", "layout");
 }
 
+// ---------- Bags raras ----------
+
+/** Registra qual item saiu de uma bag (Soul War, Primal...) nessa sessão. */
+export async function addBagDropAction(sessionId: number, bagId: string, item: string) {
+  const user = await requireUser();
+  const bag = bagById(bagId);
+  if (!bag || !bag.items.includes(item)) return;
+  await query(
+    `INSERT INTO session_bags (session_id, bag, item)
+     SELECT id, $3, $4 FROM sessions WHERE id = $1 AND user_id = $2`,
+    [sessionId, user.id, bag.id, item],
+  );
+  revalidatePath("/", "layout");
+}
+
+export async function removeBagDropAction(dropId: number) {
+  const user = await requireUser();
+  await query(
+    `DELETE FROM session_bags b USING sessions s
+     WHERE b.id = $1 AND s.id = b.session_id AND s.user_id = $2`,
+    [dropId, user.id],
+  );
+  revalidatePath("/", "layout");
+}
+
 // ---------- Personagens ----------
 
 export type CharacterState = { error?: string; ok?: string; name?: string } | undefined;
@@ -106,10 +132,10 @@ export async function createCharacterAction(_prev: CharacterState, form: FormDat
 
   // Splits de PT já salvos em que esse char estava na party passam a ser dele.
   const linked = await query<{ id: number }>(
-    `UPDATE sessions s SET character_id = $1, my_member = pm.name
+    `UPDATE sessions s SET character_id = $1, my_member = COALESCE(s.my_member, pm.name)
      FROM session_party_members pm
      WHERE pm.session_id = s.id AND s.user_id = $2 AND s.kind = 'pt' AND s.character_id IS NULL
-       AND lower(pm.name) = lower($3) AND (s.my_member IS NULL OR s.my_member = pm.name)
+       AND lower(pm.name) = lower($3)
      RETURNING s.id`,
     [created.id, user.id, name],
   );

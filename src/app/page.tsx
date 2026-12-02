@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import {
+  getBagDrops,
   getCharacters,
   getItemTotals,
   getKindCounts,
@@ -27,6 +28,7 @@ import {
   parseKind,
 } from "@/lib/queries";
 import { HuntCalendar, defaultMonth, parseMonth } from "@/components/hunt-calendar";
+import { bagById } from "@/lib/bags";
 import type { FarmKind } from "@/lib/parser";
 import { gold, hours, kk, shortDate, titleCase } from "@/lib/format";
 import { BalanceChart, type ChartPoint } from "@/components/balance-chart";
@@ -66,13 +68,14 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searc
   // Trocar de filtro volta o calendário para o mês da hunt mais recente.
   const cur: Query = { tipo: kind, monstro: monster, char: character };
 
-  const [summary, counts, monsters, sessions, items, chars] = await Promise.all([
+  const [summary, counts, monsters, sessions, items, chars, bagDrops] = await Promise.all([
     getSummary(user.id, filters),
     getKindCounts(user.id),
     getMonsterTotals(user.id, { kind, character }),
     getSessions(user.id, filters),
     getItemTotals(user.id, filters),
     getCharacters(user.id),
+    getBagDrops(user.id, filters),
   ]);
 
   if (counts.service + counts.pt === 0) return <EmptyState />;
@@ -255,6 +258,28 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searc
         </section>
       </div>
 
+      {bagDrops.length > 0 && (
+        <section className="card p-4">
+          <SectionTitle>Itens das bags raras</SectionTitle>
+          <div className="flex flex-wrap gap-2">
+            {bagDrops.map((d) => (
+              <div key={`${d.bag}-${d.item}`} className="flex items-center gap-2 rounded-md bg-background py-1 pl-1 pr-3">
+                <TibiaIcon name={d.item} kind="item" size={36} />
+                <span className="flex flex-col leading-tight">
+                  <span className="text-sm font-bold">
+                    {d.count > 1 && `${d.count}x `}
+                    {d.item}
+                  </span>
+                  <span className="text-[11px] text-onSurface/60">
+                    {bagById(d.bag)?.name ?? d.bag} · {shortDate(d.last)}
+                  </span>
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       <div className="grid gap-6 lg:grid-cols-5">
         <section className={`card p-4 ${items.length > 0 ? "lg:col-span-3" : "lg:col-span-5"}`}>
           <SectionTitle
@@ -294,13 +319,20 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searc
                     </div>
                     <div className="text-xs text-onSurface/60">
                       {shortDate(s.started_at)} · {hours(s.duration_min)}
-                      {s.character_name && !character && <> · {s.character_name}</>}
+                      {s.kind === "service" && s.character_name && !character && <> · {s.character_name}</>}
                       {s.kind === "pt" && (
                         <>
                           {" · "}
-                          {s.my_member ? <TransferBadge value={s.my_transfer} short /> : "escolha seu char"}
+                          {s.pt_member ? (
+                            <>
+                              {s.pt_member} gastou {kk(s.pt_supplies)} · <TransferBadge value={s.my_transfer} short />
+                            </>
+                          ) : (
+                            "escolha seu char"
+                          )}
                         </>
                       )}
+                      {s.bags.length > 0 && <> · 🎒 {s.bags.map((b) => b.item).join(", ")}</>}
                     </div>
                   </div>
                   <div className={`text-right text-sm font-bold ${s.share < 0 ? "text-red" : ""}`}>{kk(s.share)}</div>

@@ -134,6 +134,22 @@ CREATE TABLE IF NOT EXISTS characters (
 CREATE UNIQUE INDEX IF NOT EXISTS characters_user_name ON characters (user_id, lower(name));
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS character_id INTEGER REFERENCES characters(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS idx_sessions_character ON sessions (character_id);
+-- PTs antigas: liga ao personagem cadastrado que estava na party (o seu char da party, senão o primeiro que bater).
+UPDATE sessions s SET character_id = c.id
+FROM characters c
+WHERE s.kind = 'pt' AND s.character_id IS NULL AND c.user_id = s.user_id
+  AND EXISTS (SELECT 1 FROM session_party_members pm WHERE pm.session_id = s.id AND lower(pm.name) = lower(c.name))
+  AND (s.my_member IS NULL OR lower(s.my_member) = lower(c.name)
+       OR NOT EXISTS (SELECT 1 FROM characters c2 WHERE c2.user_id = s.user_id AND lower(c2.name) = lower(s.my_member)));
+-- Bags raras (Soul War, Primal...): qual item saiu de cada bag dropada na sessão.
+CREATE TABLE IF NOT EXISTS session_bags (
+  id         SERIAL PRIMARY KEY,
+  session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  bag        TEXT    NOT NULL,
+  item       TEXT    NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_session_bags_session ON session_bags (session_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions (started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_session_monsters_name ON session_monsters (name);
 CREATE INDEX IF NOT EXISTS idx_session_items_name ON session_items (name);

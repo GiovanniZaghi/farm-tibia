@@ -6,6 +6,8 @@ import { ArrowLeft, CheckCircle2, ExternalLink, UserRound } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { getCharacters, getSession } from "@/lib/queries";
 import { SessionCharacterSelect } from "@/components/characters";
+import { BagDrops } from "@/components/bag-drops";
+import { bagsForHunt } from "@/lib/bags";
 import { dateTime, gold, hours, kk, titleCase, wikiPage } from "@/lib/format";
 import { DeleteSessionButton, MyCharSelect, ReceivedToggle } from "@/components/session-actions";
 import { KindBadge, PartySplit, TransferBadge } from "@/components/party-split";
@@ -93,6 +95,18 @@ async function SessionDetailView({
       </div>
 
       {s.notes && <div className="card px-4 py-3 text-sm italic">{s.notes}</div>}
+
+      <section className="card p-4">
+        <SectionTitle>Bags raras</SectionTitle>
+        <BagDrops
+          sessionId={s.id}
+          drops={s.bags}
+          hints={bagsForHunt(
+            s.monsters.map((m) => m.name),
+            s.items,
+          )}
+        />
+      </section>
 
       <section className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-5">
         <StatTile

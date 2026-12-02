@@ -1,3 +1,5 @@
+import { md5 } from "./md5";
+
 const nf = new Intl.NumberFormat("pt-BR");
 
 export function gold(n: number | null | undefined): string {
@@ -46,11 +48,23 @@ export function titleCase(name: string): string {
     .join(" ");
 }
 
-/** Imagem do TibiaWiki (fandom). O navegador segue o redirect até a imagem real. */
+function wikiFile(name: string) {
+  return `${titleCase(name).replace(/ /g, "_")}.gif`;
+}
+
+/**
+ * Imagem do TibiaWiki direto da CDN do fandom (static.wikia.nocookie.net). O MediaWiki guarda cada arquivo em
+ * /x/xy/Nome.gif, onde "xy" são os 2 primeiros hex do md5 do nome — então dá para montar o link sem passar pelo fandom.com.
+ */
 export function wikiImage(name: string): string {
-  return `https://tibia.fandom.com/wiki/Special:FilePath/${encodeURIComponent(
-    titleCase(name).replace(/ /g, "_"),
-  )}.gif`;
+  const file = wikiFile(name);
+  const h = md5(file);
+  return `https://static.wikia.nocookie.net/tibia/images/${h[0]}/${h.slice(0, 2)}/${encodeURIComponent(file)}`;
+}
+
+/** Mesmo arquivo pelo fandom.com (redireciona para a CDN). Usado como reserva. */
+export function wikiFilePath(name: string): string {
+  return `https://tibia.fandom.com/wiki/Special:FilePath/${encodeURIComponent(wikiFile(name))}`;
 }
 
 export function wikiPage(name: string): string {
