@@ -1,36 +1,43 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Spliter Tibia
 
-## Getting Started
+Acumula os loot splits do Tibia (Hunting Session Analyser e Party Hunt Analyser) num Postgres e mostra quantos kk's você tem para receber.
 
-First, run the development server:
+## Rodar
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npm run dev        # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Banco: `DATABASE_URL` em `.env.local` (padrão `postgres://postgres:postgres@localhost:5432/spliter_tibia`).
+As tabelas são criadas sozinhas na primeira requisição.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Contas
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Cadastro com username + senha (`/cadastro`), login em `/login`. Cada split fica vinculado ao usuário que o salvou;
+ninguém vê os splits de outro. Senhas com scrypt + salt; sessão em cookie httpOnly (`spliter_sid`, 30 dias)
+guardada na tabela `auth_sessions`. Splits salvos antes do login existir vão para o **primeiro** usuário cadastrado.
 
-## Learn More
+Para servir por HTTPS, defina `COOKIE_SECURE=true`.
 
-To learn more about Next.js, take a look at the following resources:
+## O que é salvo
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- `users`, `auth_sessions`: contas e sessões de login.
+- `sessions` (com `user_id`): início/fim, duração, loot, supplies, balance, XP, damage, healing, loot type, tamanho da party,
+  status recebido, anotação, **texto original completo** e campos desconhecidos em `extra` (JSONB).
+- `session_monsters`, `session_items`: monstros mortos e itens dropados por sessão.
+- `session_party_members`: loot/supplies/balance de cada jogador (party hunt).
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Split repetido é bloqueado (hash do texto).
 
-## Deploy on Vercel
+**"A receber"**: soma da sua parte nas sessões ainda não marcadas como recebidas.
+Solo = balance inteiro; party = balance ÷ número de jogadores.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## API
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+`POST /api/splits` com o texto do split no corpo (`text/plain`) salva igual ao formulário (precisa do cookie de sessão).
+
+## Ícones
+
+Monstros: TibiaWiki → static.tibia.com → iniciais. Itens: TibiaWiki → iniciais.
+As imagens são carregadas direto pelo navegador (os sites bloqueiam requisições de servidor via Cloudflare).

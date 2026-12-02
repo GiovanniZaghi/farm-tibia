@@ -1,69 +1,198 @@
-import Image from "next/image";
+import { Suspense } from "react";
+import Link from "next/link";
+import { connection } from "next/server";
+import { Clock, Coins, Package, Swords, TrendingUp, FlaskConical, Plus, X } from "lucide-react";
+import { requireUser } from "@/lib/auth";
+import { getItemTotals, getMonsterTotals, getSessions, getSummary } from "@/lib/queries";
+import { gold, hours, kk, shortDate, titleCase } from "@/lib/format";
+import { BalanceChart, type ChartPoint } from "@/components/balance-chart";
+import { MarkAllReceivedButton, ReceivedToggle } from "@/components/session-actions";
+import { MonsterButton, PageSkeleton, SectionTitle, StatTile } from "@/components/ui";
+import { TibiaIcon } from "@/components/tibia-icon";
 
-export default function Home() {
+export default function Home({ searchParams }: PageProps<"/">) {
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <Suspense fallback={<PageSkeleton />}>
+      <Dashboard searchParams={searchParams} />
+    </Suspense>
+  );
+}
+
+async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searchParams"] }) {
+  await connection();
+  const user = await requireUser();
+  const sp = await searchParams;
+  const monster = typeof sp.monstro === "string" && sp.monstro ? sp.monstro.toLowerCase() : undefined;
+
+  const [summary, monsters, sessions, items] = await Promise.all([
+    getSummary(user.id, monster),
+    getMonsterTotals(user.id),
+    getSessions(user.id, { monster }),
+    getItemTotals(user.id, monster),
+  ]);
+
+  if (summary.sessions === 0 && !monster) return <EmptyState />;
+
+  const perHour = summary.minutes > 0 ? (summary.share / summary.minutes) * 60 : 0;
+  const chart = buildChart([...sessions].reverse()).slice(-40);
+
+  return (
+    <div className="flex flex-col gap-6">
+      {/* Destaque: quanto falta receber */}
+      <section className="flex flex-col gap-4 rounded-md bg-primary p-6 text-onPrimary shadow-lg md:flex-row md:items-end md:justify-between">
+        <div>
+          <div className="text-sm font-medium uppercase tracking-wider opacity-80">
+            Você tem para receber{monster && <> · {titleCase(monster)}</>}
+          </div>
+          <div className="text-5xl font-bold tracking-tight">{kk(summary.toReceive)}</div>
+          <div className="mt-1 text-sm opacity-80">
+            {gold(summary.toReceive)} gp em {summary.pendingSessions} split{summary.pendingSessions === 1 ? "" : "s"} pendente
+            {summary.pendingSessions === 1 ? "" : "s"} · já recebido {kk(summary.received)}
+          </div>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
+        <MarkAllReceivedButton disabled={summary.pendingSessions === 0} />
+      </section>
+
+      {/* Filtro por monstro: botões com ícone */}
+      <section>
+        <SectionTitle
+          right={
+            monster && (
+              <Link href="/" scroll={false} className="inline-flex items-center gap-1 text-xs font-bold uppercase text-primary dark:text-primaryHighlight">
+                <X className="h-3.5 w-3.5" /> Limpar filtro
+              </Link>
+            )
+          }
+        >
+          Filtrar por monstro
+        </SectionTitle>
+        <div className="custom-scroll flex gap-3 overflow-x-auto pb-2">
+          {monsters.map((m) => (
+            <MonsterButton
+              key={m.name}
+              name={m.name}
+              kills={m.kills}
+              share={m.share}
+              active={monster === m.name}
+              href={monster === m.name ? "/" : `/?monstro=${encodeURIComponent(m.name)}`}
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+          ))}
         </div>
-      </main>
+      </section>
+
+      <section className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-6">
+        <StatTile label="Sessões" value={String(summary.sessions)} icon={<Swords className="h-3.5 w-3.5" />} />
+        <StatTile label="Horas" value={hours(summary.minutes)} icon={<Clock className="h-3.5 w-3.5" />} />
+        <StatTile label="Loot" value={kk(summary.loot)} sub={gold(summary.loot)} icon={<Package className="h-3.5 w-3.5" />} />
+        <StatTile label="Supplies" value={kk(summary.supplies)} sub={gold(summary.supplies)} icon={<FlaskConical className="h-3.5 w-3.5" />} />
+        <StatTile
+          label="Balance"
+          value={kk(summary.share)}
+          sub={gold(summary.share)}
+          tone={summary.share >= 0 ? "green" : "red"}
+          icon={<Coins className="h-3.5 w-3.5" />}
+        />
+        <StatTile label="Lucro/hora" value={kk(perHour)} sub="média da sua parte" icon={<TrendingUp className="h-3.5 w-3.5" />} />
+      </section>
+
+      <section className="card p-4">
+        <SectionTitle>Sua parte por sessão</SectionTitle>
+        <BalanceChart data={chart} />
+      </section>
+
+      <div className="grid gap-6 lg:grid-cols-5">
+        <section className="card p-4 lg:col-span-3">
+          <SectionTitle
+            right={
+              <Link href="/sessoes" className="text-xs font-bold uppercase text-primary dark:text-primaryHighlight">
+                Ver todas
+              </Link>
+            }
+          >
+            Sessões recentes
+          </SectionTitle>
+          <ul className="divide-y divide-separator/30">
+            {sessions.slice(0, 10).map((s) => (
+              <li key={s.id} className="flex items-center gap-2 rounded-md pr-2 transition hover:bg-primary/5">
+                <Link href={`/sessoes/${s.id}`} className="flex min-w-0 flex-1 items-center gap-3 px-2 py-2.5">
+                  <div className="flex -space-x-2">
+                    {s.monsters.slice(0, 3).map((m) => (
+                      <span key={m.name} className="rounded-full bg-background p-0.5">
+                        <TibiaIcon name={m.name} kind="monster" size={28} />
+                      </span>
+                    ))}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium">
+                      {s.monsters.slice(0, 2).map((m) => titleCase(m.name)).join(", ") || "Sessão"}
+                      {s.party_size > 1 && <span className="ml-1 text-xs text-onSurface/60">(party {s.party_size})</span>}
+                    </div>
+                    <div className="text-xs text-onSurface/60">
+                      {shortDate(s.started_at)} · {hours(s.duration_min)}
+                    </div>
+                  </div>
+                  <div className={`text-right text-sm font-bold ${s.share < 0 ? "text-red" : ""}`}>{kk(s.share)}</div>
+                </Link>
+                <ReceivedToggle id={s.id} received={s.received} />
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className="card p-4 lg:col-span-2">
+          <SectionTitle
+            right={
+              <Link href="/itens" className="text-xs font-bold uppercase text-primary dark:text-primaryHighlight">
+                Ver todos
+              </Link>
+            }
+          >
+            Itens mais dropados
+          </SectionTitle>
+          <ul className="flex flex-col gap-1">
+            {items.slice(0, 12).map((i) => (
+              <li key={i.name} className="flex items-center gap-3 rounded-md px-2 py-1 hover:bg-primary/5">
+                <TibiaIcon name={i.name} kind="item" size={32} />
+                <span className="flex-1 truncate text-sm">{titleCase(i.name)}</span>
+                <span className="text-sm font-bold">{i.count.toLocaleString("pt-BR")}x</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function buildChart(ordered: Awaited<ReturnType<typeof getSessions>>): ChartPoint[] {
+  const out: ChartPoint[] = [];
+  for (const s of ordered) {
+    const prev = out.length ? out[out.length - 1].cumulative : 0;
+    out.push({
+      label: `${shortDate(s.started_at)} #${s.id}`,
+      share: s.share,
+      cumulative: prev + s.share,
+      hours: hours(s.duration_min),
+    });
+  }
+  return out;
+}
+
+function EmptyState() {
+  return (
+    <div className="card mx-auto mt-12 flex max-w-lg flex-col items-center gap-4 p-10 text-center">
+      <Coins className="h-12 w-12 text-alert" />
+      <h1 className="text-2xl font-bold">Nenhum split salvo ainda</h1>
+      <p className="text-sm text-onSurface/70">
+        Cole o loot split do Hunting Session Analyser e eu vou acumulando tudo: loot, supplies, balance, horas,
+        monstros e itens — e te digo quantos kk&apos;s você tem pra receber.
+      </p>
+      <Link
+        href="/nova"
+        className="inline-flex items-center gap-2 rounded-md bg-primary px-5 py-2.5 text-sm font-bold uppercase tracking-wide text-onPrimary shadow hover:bg-darkerPrimary"
+      >
+        <Plus className="h-4 w-4" /> Adicionar primeiro split
+      </Link>
     </div>
   );
 }
