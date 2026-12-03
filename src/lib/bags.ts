@@ -34,6 +34,12 @@ export const BAGS: BagDef[] = [
       "Soulstrider",
       "Soulshanks",
       "Soulbastion",
+      "Pair of Soulwalkers",
+      "Pair of Soulstalkers",
+      // Monk
+      "Soulkamas",
+      "Soulgarb",
+      "Soulsoles",
     ],
     monsters: [
       "bony sea devil",
@@ -50,6 +56,7 @@ export const BAGS: BagDef[] = [
       "knight's apparition",
       "many faces",
       "mould phantom",
+      "monk's apparition",
       "paladin's apparition",
       "rotten golem",
       "sorcerer's apparition",
@@ -74,6 +81,9 @@ export const BAGS: BagDef[] = [
       "Spiritthorn Armor",
       "Spiritthorn Helmet",
       "Charged Spiritthorn Ring",
+      // Monk (Ethereal Set)
+      "Ethereal Coned Hat",
+      "Charged Ethereal Ring",
     ],
     monsters: [
       "emerald tortoise",
