@@ -95,3 +95,9 @@ body {
 .custom-scroll::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* O campo de senha já tem o próprio botão de mostrar; esconde o do Edge. */
+input::-ms-reveal,
+input::-ms-clear {
+  display: none;
+}

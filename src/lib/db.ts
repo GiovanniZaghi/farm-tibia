@@ -153,6 +153,17 @@ CREATE INDEX IF NOT EXISTS idx_session_bags_session ON session_bags (session_id)
 -- Valor de venda do item (entra no lucro) e, em PT, quem ficou com ele (repassa a parte dos outros).
 ALTER TABLE session_bags ADD COLUMN IF NOT EXISTS value BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE session_bags ADD COLUMN IF NOT EXISTS holder TEXT;
+-- A sessão só registra quantas bags caíram; item e valor são preenchidos depois na aba Bags (vende depois).
+-- O valor fica fora do lucro da sessão; "received" marca quando você recebeu sua parte.
+ALTER TABLE session_bags ALTER COLUMN item DROP NOT NULL;
+ALTER TABLE session_bags ALTER COLUMN value DROP NOT NULL;
+ALTER TABLE session_bags ALTER COLUMN value DROP DEFAULT;
+UPDATE session_bags SET value = NULL WHERE value = 0;
+ALTER TABLE session_bags ADD COLUMN IF NOT EXISTS received BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE session_bags ADD COLUMN IF NOT EXISTS received_at TIMESTAMPTZ;
+-- Login da conta do char (para copiar ao trocar de char). A senha fica criptografada (src/lib/vault.ts).
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS email TEXT;
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS password_enc TEXT;
 CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions (started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_session_monsters_name ON session_monsters (name);
 CREATE INDEX IF NOT EXISTS idx_session_items_name ON session_items (name);

@@ -68,15 +68,26 @@ Em **Personagens** você cadastra seus chars (nome + **main** ou **service**). C
 No dashboard dá para filtrar por char (`/?char=ID`). Filtrando por char, as PTs em que ele estava na party entram
 mesmo sem vínculo, e loot, gasto e acerto da PT são os **dele** (não o total da party).
 
+Cada char pode guardar o **e-mail e a senha da conta**, com botões de copiar (útil para trocar de char rápido).
+A senha fica criptografada no banco (AES-256-GCM, `src/lib/vault.ts`) e só sai do servidor quando você clica para
+mostrar/copiar. A chave vem de `CREDENTIALS_KEY`: **na Vercel crie essa variável** com um texto aleatório longo
+(ex: `openssl rand -base64 32`) antes de salvar senhas. Em dev, sem a variável, é usada uma chave fixa de
+desenvolvimento. Se a chave mudar, as senhas salvas ficam ilegíveis (é só salvar de novo).
+
+O **calendário de hunts** do dashboard mostra os dias com hunt no mês (verde = lucro, vermelho = prejuízo, cor mais
+forte = mais kk); clicar num dia abre as sessões daquele dia.
+
 ## Bags raras
 
-Na página de cada sessão há a seção **Bags raras** (Bag You Desire da Soul War, Primal Bag). Clicando na bag abre a lista
-de itens possíveis para registrar qual saiu e o **valor de venda** (aceita `25kk`, `2,5kk`, `800k`, `25.000.000`).
-O valor entra no lucro da sessão. Em PT, é dividido igualmente entre todos os membros: você escolhe quem ficou com o item
-(padrão: o leader) e ele entra na divisão como loot dessa pessoa, que repassa a parte dos outros no acerto. A bag fica destacada quando a hunt tem monstros daquela área ou quando ela
-veio no loot do split. Itens e monstros de cada bag ficam em `src/lib/bags.ts` (para adicionar outra bag, é só uma entrada
-nova lá). O **calendário de hunts** mostra os dias com hunt no mês
-(verde = lucro, vermelho = prejuízo, cor mais forte = mais kk); clicar num dia abre as sessões daquele dia.
+Na página de cada sessão você só diz **quantas** bags raras caíram (Bag You Desire da Soul War, Primal Bag) com os botões
+− / +. A bag fica destacada quando a hunt tem monstros daquela área ou quando ela veio no loot do split.
+
+Na aba **Bags** ficam todas as bags registradas, com a sessão de onde vieram. Lá você escolhe o item que saiu, o **valor de
+venda** (aceita `25kk`, `2,5kk`, `800k`, `25.000.000`; pode deixar em branco até vender) e, em PT, quem ficou com o item
+(padrão: o leader). O valor **não entra no lucro da sessão**: fica num total à parte, "Para receber das bags".
+Sua parte = valor ÷ membros da PT (service = valor inteiro). Marque "Recebido" quando receber.
+
+Itens e monstros de cada bag ficam em `src/lib/bags.ts` (para adicionar outra bag, é só uma entrada nova lá).
 
 ## API
 

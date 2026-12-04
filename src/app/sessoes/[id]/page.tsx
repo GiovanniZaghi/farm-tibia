@@ -6,7 +6,7 @@ import { ArrowLeft, CheckCircle2, ExternalLink, UserRound } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { getCharacters, getSession } from "@/lib/queries";
 import { SessionCharacterSelect } from "@/components/characters";
-import { BagDrops } from "@/components/bag-drops";
+import { BagCounter } from "@/components/bag-counter";
 import { bagsForHunt } from "@/lib/bags";
 import { dateTime, gold, hours, kk, titleCase, wikiPage } from "@/lib/format";
 import { DeleteSessionButton, MyCharSelect, ReceivedToggle } from "@/components/session-actions";
@@ -39,11 +39,12 @@ async function SessionDetailView({
   if (!s) notFound();
 
   const isPt = s.kind === "pt";
-  const bagsValue = s.bags.reduce((sum, b) => sum + b.value, 0);
-  // Na divisão da PT, o item da bag conta como loot (e balance) de quem ficou com ele.
-  const held = (name: string) => s.bags.filter((b) => b.holder === name).reduce((sum, b) => sum + b.value, 0);
-  const partyMembers = s.members.map((m) => ({ ...m, loot: m.loot + held(m.name), balance: m.balance + held(m.name) }));
-  const leader = s.members.find((m) => m.is_leader)?.name ?? s.members[0]?.name ?? null;
+  const bagCounts: Record<string, number> = {};
+  const bagIdentified: Record<string, number> = {};
+  for (const b of s.bags) {
+    bagCounts[b.bag] = (bagCounts[b.bag] ?? 0) + 1;
+    if (b.item) bagIdentified[b.bag] = (bagIdentified[b.bag] ?? 0) + 1;
+  }
   const myCharsInParty = s.members
     .filter((m) => chars.some((c) => c.name.toLowerCase() === m.name.toLowerCase()))
     .map((m) => m.name);
@@ -92,7 +93,7 @@ async function SessionDetailView({
             </span>
           )
         ) : chars.length > 0 ? (
-          <SessionCharacterSelect id={s.id} current={s.character_id} characters={chars} />
+          <SessionCharacterSelect id={s.id} current={s.character_id} characters={chars.map(({ id, name, kind }) => ({ id, name, kind }))} />
         ) : (
           <span className="text-onSurface/70">
             <Link href="/personagens" className="font-bold text-primary hover:underline dark:text-primaryHighlight">
@@ -107,14 +108,14 @@ async function SessionDetailView({
 
       <section className="card p-4">
         <SectionTitle>Bags raras</SectionTitle>
-        <BagDrops
+        <BagCounter
           sessionId={s.id}
-          drops={s.bags}
+          counts={bagCounts}
+          identified={bagIdentified}
           hints={bagsForHunt(
             s.monsters.map((m) => m.name),
             s.items,
           )}
-          party={isPt ? { members: s.members.map((m) => m.name), leader } : null}
         />
       </section>
 
@@ -122,7 +123,7 @@ async function SessionDetailView({
         <StatTile
           label={isPt ? `Seu lucro (÷${s.party_size})` : "Seu lucro"}
           value={kk(s.share)}
-          sub={bagsValue > 0 ? `${gold(s.share)} · inclui bags ${kk(bagsValue)}` : gold(s.share)}
+          sub={gold(s.share)}
           tone={s.share >= 0 ? "green" : "red"}
         />
         {isPt ? (
@@ -155,9 +156,8 @@ async function SessionDetailView({
           <p className="mb-3 text-xs text-onSurface/60">
             Cada um recupera o que gastou em supplies e o lucro é dividido igualmente. Quem ficou com mais loot do que isso
             transfere a diferença.
-            {bagsValue > 0 && " Os itens das bags entram pelo valor de venda, como loot de quem ficou com eles."}
           </p>
-          <PartySplit members={partyMembers} me={s.my_member} />
+          <PartySplit members={s.members} me={s.my_member} />
         </section>
       )}
 

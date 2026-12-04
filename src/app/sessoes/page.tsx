@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { connection } from "next/server";
 import { CalendarDays, UserRound, X } from "lucide-react";
+import { bagById } from "@/lib/bags";
 import { requireUser } from "@/lib/auth";
 import { getCharacters, getSessions, parseDay, parseId, parseKind } from "@/lib/queries";
 import { KindBadge, TransferBadge } from "@/components/party-split";
@@ -172,11 +173,14 @@ async function SessionsTable({ searchParams }: { searchParams: PageProps<"/sesso
                         <TibiaIcon name={m.name} kind="monster" size={28} />
                       </Link>
                     ))}
-                    {s.bags.map((b, i) => (
-                      <span key={i} title={`Bag: ${b.item}`} className="rounded bg-green/15 p-0.5">
-                        <TibiaIcon name={b.item} kind="item" size={24} />
-                      </span>
-                    ))}
+                    {s.bags.map((b, i) => {
+                      const name = b.item ?? bagById(b.bag)?.name ?? b.bag;
+                      return (
+                        <Link key={i} href="/bags" title={`Bag: ${name}`} className="rounded bg-green/15 p-0.5">
+                          <TibiaIcon name={name} kind="item" size={24} />
+                        </Link>
+                      );
+                    })}
                   </div>
                 </td>
                 <td className="px-3 py-2 text-right">{hours(s.duration_min)}</td>

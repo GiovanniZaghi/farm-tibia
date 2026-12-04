@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import {
-  getBagDrops,
+  getBagSummary,
   getCharacters,
   getItemTotals,
   getKindCounts,
@@ -28,7 +28,7 @@ import {
   parseKind,
 } from "@/lib/queries";
 import { HuntCalendar, defaultMonth, parseMonth } from "@/components/hunt-calendar";
-import { bagById } from "@/lib/bags";
+import { BAGS } from "@/lib/bags";
 import type { FarmKind } from "@/lib/parser";
 import { gold, hours, kk, shortDate, titleCase } from "@/lib/format";
 import { BalanceChart, type ChartPoint } from "@/components/balance-chart";
@@ -68,14 +68,14 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searc
   // Trocar de filtro volta o calendário para o mês da hunt mais recente.
   const cur: Query = { tipo: kind, monstro: monster, char: character };
 
-  const [summary, counts, monsters, sessions, items, chars, bagDrops] = await Promise.all([
+  const [summary, counts, monsters, sessions, items, chars, bagSummary] = await Promise.all([
     getSummary(user.id, filters),
     getKindCounts(user.id),
     getMonsterTotals(user.id, { kind, character }),
     getSessions(user.id, filters),
     getItemTotals(user.id, filters),
     getCharacters(user.id),
-    getBagDrops(user.id, filters),
+    getBagSummary(user.id),
   ]);
 
   if (counts.service + counts.pt === 0) return <EmptyState />;
@@ -258,27 +258,28 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searc
         </section>
       </div>
 
-      {bagDrops.length > 0 && (
-        <section className="card p-4">
-          <SectionTitle>Itens das bags raras</SectionTitle>
-          <div className="flex flex-wrap gap-2">
-            {bagDrops.map((d) => (
-              <div key={`${d.bag}-${d.item}`} className="flex items-center gap-2 rounded-md bg-background py-1 pl-1 pr-3">
-                <TibiaIcon name={d.item} kind="item" size={36} />
-                <span className="flex flex-col leading-tight">
-                  <span className="text-sm font-bold">
-                    {d.count > 1 && `${d.count}x `}
-                    {d.item}
-                  </span>
-                  <span className="text-[11px] text-onSurface/60">
-                    {bagById(d.bag)?.name ?? d.bag} · {d.value > 0 ? `${kk(d.value)} · ` : ""}
-                    {shortDate(d.last)}
-                  </span>
-                </span>
-              </div>
+      {bagSummary.total > 0 && (
+        <Link href="/bags" className="card flex flex-wrap items-center gap-4 p-4 transition hover:ring-2 hover:ring-primary/40">
+          <span className="flex -space-x-2">
+            {BAGS.map((b) => (
+              <span key={b.id} className="rounded-full bg-background p-1">
+                <TibiaIcon name={b.name} kind="item" size={32} />
+              </span>
             ))}
-          </div>
-        </section>
+          </span>
+          <span className="flex-1">
+            <span className="block text-sm font-bold">Bags raras (à parte do lucro das sessões)</span>
+            <span className="text-xs text-onSurface/60">
+              {bagSummary.total} bag{bagSummary.total === 1 ? "" : "s"}
+              {bagSummary.unidentified > 0 && <> · {bagSummary.unidentified} sem item</>}
+              {bagSummary.unpriced > 0 && <> · {bagSummary.unpriced} sem valor</>}
+            </span>
+          </span>
+          <span className="text-right">
+            <span className="block text-[11px] uppercase tracking-wide text-onSurface/60">Para receber</span>
+            <span className="text-2xl font-bold text-green dark:text-greenHighlight">{kk(bagSummary.pending)}</span>
+          </span>
+        </Link>
       )}
 
       <div className="grid gap-6 lg:grid-cols-5">
@@ -333,7 +334,12 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searc
                           )}
                         </>
                       )}
-                      {s.bags.length > 0 && <> · 🎒 {s.bags.map((b) => b.item).join(", ")}</>}
+                      {s.bags.length > 0 && (
+                        <>
+                          {" · "}
+                          {s.bags.length} bag{s.bags.length === 1 ? "" : "s"}
+                        </>
+                      )}
                     </div>
                   </div>
                   <div className={`text-right text-sm font-bold ${s.share < 0 ? "text-red" : ""}`}>{kk(s.share)}</div>

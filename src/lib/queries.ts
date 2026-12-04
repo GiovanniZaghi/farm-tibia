@@ -2,17 +2,11 @@ import "server-only";
 import { query } from "./db";
 import type { FarmKind } from "./parser";
 
-/** Valor de venda das bags raras da sessão (entra no lucro como se fosse loot). */
-const BAGS_VALUE = `COALESCE((SELECT SUM(sb.value) FROM session_bags sb WHERE sb.session_id = s.id), 0)::bigint`;
-
-/** Valor das bags que ficaram com um membro da PT (ele vende e repassa a parte dos outros). */
-function heldBy(lowerName: string) {
-  return `COALESCE((SELECT SUM(sb.value) FROM session_bags sb
-                    WHERE sb.session_id = s.id AND lower(sb.holder) = ${lowerName}), 0)::bigint`;
-}
-
-/** Sua parte do lucro: service = balance + bags; pt = (balance + bags) dividido igualmente entre os membros. */
-const SHARE = `((s.balance + ${BAGS_VALUE}) / GREATEST(s.party_size, 1))`;
+/**
+ * Sua parte do lucro: service = balance inteiro; pt = lucro total dividido igualmente.
+ * As bags raras ficam de fora: são vendidas depois e contadas à parte (aba Bags).
+ */
+const SHARE = "(s.balance / GREATEST(s.party_size, 1))";
 
 /** De quem é o ponto de vista na PT, em minúsculo: o "seu char" salvo na sessão. */
 const DEFAULT_ME = "lower(s.my_member)";
@@ -34,29 +28,17 @@ function memberCol(col: string, me: string) {
 
 /**
  * Só PT: quanto o char recebe (+) ou paga (-) para acertar a party.
- * = parte do lucro - (balance que ficou com o char + bags que ficaram com ele). NULL se não souber qual é o char.
+ * = parte do lucro - o balance que ficou com o char. NULL se não souber qual é o char.
  */
 function myTransfer(me: string) {
-  return `(SELECT ${SHARE} - pm.balance - ${heldBy("lower(pm.name)")} FROM session_party_members pm
+  return `(SELECT ${SHARE} - pm.balance FROM session_party_members pm
            WHERE pm.session_id = s.id AND lower(pm.name) = ${me})`;
 }
 
-/** Loot do char na PT, contando as bags que ficaram com ele. */
-function memberLoot(me: string) {
-  return `(${memberCol("loot", me)} + ${heldBy(me)})`;
-}
-
-/**
- * No resumo, PT conta só o loot/supplies do char (ou a média por pessoa se o char não estiver definido).
- * O valor das bags entra como loot.
- */
+/** No resumo, PT conta só o loot/supplies do char (ou a média por pessoa se o char não estiver definido). */
 function mine(col: "loot" | "supplies", me: string) {
-  if (col === "supplies") {
-    return `(CASE WHEN s.kind = 'pt' THEN COALESCE(${memberCol(col, me)}, s.supplies / GREATEST(s.party_size, 1))
-            ELSE s.supplies END)`;
-  }
-  return `(CASE WHEN s.kind = 'pt' THEN COALESCE(${memberLoot(me)}, (s.loot + ${BAGS_VALUE}) / GREATEST(s.party_size, 1))
-          ELSE s.loot + ${BAGS_VALUE} END)`;
+  return `(CASE WHEN s.kind = 'pt' THEN COALESCE(${memberCol(col, me)}, s.${col} / GREATEST(s.party_size, 1))
+          ELSE s.${col} END)`;
 }
 
 export type CharKind = "main" | "service";
@@ -184,7 +166,7 @@ export interface SessionListRow extends SessionRow {
   pt_member: string | null;
   pt_loot: number | null;
   pt_supplies: number | null;
-  bags: { bag: string; item: string; value: number }[];
+  bags: { bag: string; item: string | null; value: number | null }[];
 }
 
 export async function getSessions(userId: number, f: Filters & { limit?: number } = {}) {
@@ -201,7 +183,7 @@ export async function getSessions(userId: number, f: Filters & { limit?: number 
             ${SHARE} AS share, s.party_size, s.received, s.xp, s.kind, s.my_member,
             ${myTransfer(me)} AS my_transfer, s.character_id,
             ${memberCol("name", me)} AS pt_member,
-            ${memberLoot(me)} AS pt_loot,
+            ${memberCol("loot", me)} AS pt_loot,
             ${memberCol("supplies", me)} AS pt_supplies,
             COALESCE((SELECT json_agg(json_build_object('bag', b.bag, 'item', b.item, 'value', b.value) ORDER BY b.id)
                       FROM session_bags b WHERE b.session_id = s.id), '[]') AS bags,
@@ -286,7 +268,7 @@ export interface SessionDetail extends Omit<SessionRow, "monsters" | "member_nam
     damage: number | null;
     healing: number | null;
   }[];
-  bags: { id: number; bag: string; item: string; value: number; holder: string | null }[];
+  bags: { id: number; bag: string; item: string | null; value: number | null; holder: string | null }[];
 }
 
 export async function getSession(userId: number, id: number): Promise<SessionDetail | null> {
@@ -325,12 +307,14 @@ export interface Character {
   minutes: number;
   share: number;
   last_hunt: string | null;
+  email: string | null;
+  has_password: boolean;
 }
 
 /** Seus personagens com o total acumulado de cada um. */
 export async function getCharacters(userId: number) {
   return query<Character>(
-    `SELECT c.id, c.name, c.kind,
+    `SELECT c.id, c.name, c.kind, c.email, (c.password_enc IS NOT NULL) AS has_password,
             COUNT(s.id)::int                      AS sessions,
             COALESCE(SUM(s.duration_min), 0)::int AS minutes,
             COALESCE(SUM(${SHARE}), 0)            AS share,
@@ -345,17 +329,56 @@ export async function getCharacters(userId: number) {
   );
 }
 
-/** Itens que saíram das bags raras, com quantas vezes cada um. */
-export async function getBagDrops(userId: number, f: Filters = {}) {
+export interface BagRow {
+  id: number;
+  bag: string;
+  item: string | null;
+  value: number | null;
+  holder: string | null;
+  received: boolean;
+  session_id: number;
+  started_at: string | null;
+  kind: FarmKind;
+  party_size: number;
+  members: string[];
+  leader: string | null;
+  my_member: string | null;
+  character_name: string | null;
+  /** Sua parte: valor ÷ membros da PT (service = valor inteiro). */
+  my_part: number | null;
+}
+
+/** Todas as bags raras registradas, com a sessão de onde vieram. Valor fica separado do lucro da sessão. */
+export async function getBags(userId: number, f: Filters = {}) {
   const params: unknown[] = [];
-  return query<{ bag: string; item: string; count: number; value: number; last: string | null }>(
-    `SELECT b.bag, b.item, COUNT(*)::int AS count, COALESCE(SUM(b.value), 0)::bigint AS value, MAX(s.started_at) AS last
+  return query<BagRow>(
+    `SELECT b.id, b.bag, b.item, b.value, b.holder, b.received,
+            s.id AS session_id, s.started_at, s.kind, s.party_size, s.my_member,
+            (SELECT c.name FROM characters c WHERE c.id = s.character_id) AS character_name,
+            COALESCE((SELECT json_agg(pm.name ORDER BY pm.is_leader DESC, pm.name)
+                      FROM session_party_members pm WHERE pm.session_id = s.id), '[]') AS members,
+            (SELECT pm.name FROM session_party_members pm WHERE pm.session_id = s.id AND pm.is_leader LIMIT 1) AS leader,
+            b.value / GREATEST(s.party_size, 1) AS my_part
      FROM session_bags b JOIN sessions s ON s.id = b.session_id
      WHERE ${where(userId, f, params)}
-     GROUP BY b.bag, b.item
-     ORDER BY last DESC NULLS LAST`,
+     ORDER BY s.started_at DESC NULLS LAST, b.id DESC`,
     params,
   );
+}
+
+/** Resumo das bags para o dashboard / cabeçalho da aba. */
+export async function getBagSummary(userId: number) {
+  const [row] = await query<{ total: number; unidentified: number; unpriced: number; pending: number; received: number }>(
+    `SELECT COUNT(*)::int AS total,
+            COUNT(*) FILTER (WHERE b.item IS NULL)::int AS unidentified,
+            COUNT(*) FILTER (WHERE b.value IS NULL)::int AS unpriced,
+            COALESCE(SUM(b.value / GREATEST(s.party_size, 1)) FILTER (WHERE NOT b.received), 0)::bigint AS pending,
+            COALESCE(SUM(b.value / GREATEST(s.party_size, 1)) FILTER (WHERE b.received), 0)::bigint AS received
+     FROM session_bags b JOIN sessions s ON s.id = b.session_id
+     WHERE s.user_id = $1`,
+    [userId],
+  );
+  return row;
 }
 
 /** Char usado no último split de service (para pré-selecionar no formulário). */

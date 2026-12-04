@@ -6,6 +6,7 @@ import { requireUser } from "@/lib/auth";
 import { parseSplit, type ParsedSplit } from "@/lib/parser";
 import { saveSplit, type SaveResult } from "@/lib/splits";
 import { bagById } from "@/lib/bags";
+import { decryptSecret, encryptSecret } from "@/lib/vault";
 
 export type PreviewResult = { ok: true; data: ParsedSplit } | { ok: false; error: string };
 export type { SaveResult };
@@ -94,31 +95,62 @@ const HOLDER_SQL = `CASE WHEN s.kind = 'pt' THEN COALESCE(
     (SELECT pm.name FROM session_party_members pm WHERE pm.session_id = s.id ORDER BY pm.is_leader DESC, pm.name LIMIT 1))
   END`;
 
-function cleanValue(value: number) {
-  return Number.isFinite(value) && value >= 0 ? Math.round(value) : 0;
+function cleanValue(value: number | null) {
+  return value != null && Number.isFinite(value) && value > 0 ? Math.round(value) : null;
 }
 
-/** Registra qual item saiu de uma bag (Soul War, Primal...), por quanto vai ser vendido e, em PT, quem ficou com ele. */
-export async function addBagDropAction(sessionId: number, bagId: string, item: string, value: number, holder: string | null) {
+/**
+ * Na sessão só dizemos quantas bags de cada tipo caíram. Aumentar cria bags "a identificar";
+ * diminuir apaga só as que ainda não têm item (as já identificadas se removem na aba Bags).
+ */
+export async function setBagCountAction(sessionId: number, bagId: string, count: number) {
   const user = await requireUser();
   const bag = bagById(bagId);
-  if (!bag || !bag.items.includes(item)) return;
+  if (!bag || !Number.isInteger(count) || count < 0 || count > 50) return;
+  const [s] = await query<{ id: number }>("SELECT id FROM sessions WHERE id = $1 AND user_id = $2", [sessionId, user.id]);
+  if (!s) return;
+  const rows = await query<{ id: number; item: string | null }>(
+    "SELECT id, item FROM session_bags WHERE session_id = $1 AND bag = $2 ORDER BY (item IS NULL), id",
+    [sessionId, bag.id],
+  );
+  if (count > rows.length) {
+    await query(
+      `INSERT INTO session_bags (session_id, bag, holder)
+       SELECT s.id, $2, ${HOLDER_SQL.replace("$HOLDER", "NULL")} FROM sessions s, generate_series(1, $3) WHERE s.id = $1`,
+      [sessionId, bag.id, count - rows.length],
+    );
+  } else if (count < rows.length) {
+    const removable = rows.filter((r) => !r.item).slice(-(rows.length - count)).map((r) => r.id);
+    if (removable.length) await query("DELETE FROM session_bags WHERE id = ANY($1::int[])", [removable]);
+  }
+  revalidatePath("/", "layout");
+}
+
+/** Aba Bags: qual item saiu, por quanto vai vender e (PT) quem ficou com ele. Tudo opcional, dá para preencher aos poucos. */
+export async function updateBagAction(id: number, item: string | null, value: number | null, holder: string | null) {
+  const user = await requireUser();
+  const [row] = await query<{ bag: string }>(
+    "SELECT b.bag FROM session_bags b JOIN sessions s ON s.id = b.session_id WHERE b.id = $1 AND s.user_id = $2",
+    [id, user.id],
+  );
+  const bag = row && bagById(row.bag);
+  if (!bag || (item && !bag.items.includes(item))) return;
   await query(
-    `INSERT INTO session_bags (session_id, bag, item, value, holder)
-     SELECT s.id, $3, $4, $5, ${HOLDER_SQL.replace("$HOLDER", "$6")}
-     FROM sessions s WHERE s.id = $1 AND s.user_id = $2`,
-    [sessionId, user.id, bag.id, item, cleanValue(value), holder],
+    `UPDATE session_bags b SET item = $3, value = $4, holder = ${HOLDER_SQL.replace("$HOLDER", "$5")}
+     FROM sessions s
+     WHERE b.id = $1 AND s.id = b.session_id AND s.user_id = $2`,
+    [id, user.id, item, cleanValue(value), holder],
   );
   revalidatePath("/", "layout");
 }
 
-export async function updateBagDropAction(dropId: number, value: number, holder: string | null) {
+export async function toggleBagReceivedAction(id: number, received: boolean) {
   const user = await requireUser();
   await query(
-    `UPDATE session_bags b SET value = $3, holder = ${HOLDER_SQL.replace("$HOLDER", "$4")}
+    `UPDATE session_bags b SET received = $3, received_at = CASE WHEN $3 THEN now() ELSE NULL END
      FROM sessions s
      WHERE b.id = $1 AND s.id = b.session_id AND s.user_id = $2`,
-    [dropId, user.id, cleanValue(value), holder],
+    [id, user.id, received],
   );
   revalidatePath("/", "layout");
 }
@@ -139,18 +171,31 @@ export type CharacterState = { error?: string; ok?: string; name?: string } | un
 
 // Nomes do Tibia: letras, espaço, apóstrofo e hífen.
 const CHAR_RE = /^[\p{L}][\p{L} '\-]{1,29}$/u;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function createCharacterAction(_prev: CharacterState, form: FormData): Promise<CharacterState> {
   const user = await requireUser();
   const name = String(form.get("name") ?? "").trim().replace(/\s+/g, " ");
   const kind = form.get("kind") === "service" ? "service" : "main";
+  const email = String(form.get("email") ?? "").trim();
+  const password = String(form.get("password") ?? "");
   if (!CHAR_RE.test(name)) return { error: "Nome inválido: use de 2 a 30 letras (espaço, ' e - também valem).", name };
+  if (email && (email.length > 254 || !EMAIL_RE.test(email))) return { error: "E-mail inválido.", name };
+  if (password.length > 200) return { error: "Senha muito longa.", name };
 
   const [created] = await query<{ id: number }>(
-    "INSERT INTO characters (user_id, name, kind) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING id",
-    [user.id, name, kind],
+    "INSERT INTO characters (user_id, name, kind, email) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING RETURNING id",
+    [user.id, name, kind, email || null],
   );
   if (!created) return { error: `Você já tem um personagem chamado ${name}.`, name };
+  if (password) {
+    try {
+      await query("UPDATE characters SET password_enc = $2 WHERE id = $1", [created.id, encryptSecret(password, created.id)]);
+    } catch (e) {
+      revalidatePath("/", "layout");
+      return { error: `${name} cadastrado, mas a senha não foi salva: ${(e as Error).message}` };
+    }
+  }
 
   // Splits de PT já salvos em que esse char estava na party passam a ser dele.
   const linked = await query<{ id: number }>(
@@ -177,6 +222,52 @@ export async function setCharacterKindAction(id: number, kind: "main" | "service
     kind === "service" ? "service" : "main",
   ]);
   revalidatePath("/", "layout");
+}
+
+export type LoginState = { error?: string; ok?: boolean } | undefined;
+
+/**
+ * Salva o login da conta do char. E-mail vazio apaga o e-mail; senha vazia mantém a atual
+ * (a não ser que "clear_password" venha marcado).
+ */
+export async function saveCharacterLoginAction(_prev: LoginState, form: FormData): Promise<LoginState> {
+  const user = await requireUser();
+  const id = Number(form.get("id"));
+  const email = String(form.get("email") ?? "").trim();
+  const password = String(form.get("password") ?? "");
+  const clear = form.get("clear_password") === "on";
+  if (!Number.isInteger(id)) return { error: "Personagem inválido." };
+  if (email && (email.length > 254 || !EMAIL_RE.test(email))) return { error: "E-mail inválido." };
+  if (password.length > 200) return { error: "Senha muito longa." };
+
+  let enc: string | null | undefined; // undefined = não mexe
+  if (clear) enc = null;
+  else if (password) {
+    try {
+      enc = encryptSecret(password, id);
+    } catch (e) {
+      return { error: (e as Error).message };
+    }
+  }
+
+  const updated = await query(
+    `UPDATE characters SET email = $3, password_enc = CASE WHEN $4::boolean THEN $5 ELSE password_enc END
+     WHERE id = $1 AND user_id = $2 RETURNING id`,
+    [id, user.id, email || null, enc !== undefined, enc ?? null],
+  );
+  if (!updated.length) return { error: "Personagem não encontrado." };
+  revalidatePath("/personagens");
+  return { ok: true };
+}
+
+/** Devolve a senha do char (só do dono) para copiar/mostrar; não vai no HTML da página. */
+export async function revealCharacterPasswordAction(id: number): Promise<string | null> {
+  const user = await requireUser();
+  const [row] = await query<{ password_enc: string | null }>(
+    "SELECT password_enc FROM characters WHERE id = $1 AND user_id = $2",
+    [id, user.id],
+  );
+  return row?.password_enc ? decryptSecret(row.password_enc, id) : null;
 }
 
 /** Apaga o personagem; os splits continuam salvos, só ficam sem char. */

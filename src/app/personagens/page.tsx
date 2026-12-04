@@ -5,7 +5,7 @@ import { UserRound } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { getCharacters } from "@/lib/queries";
 import { hours, kk, shortDate } from "@/lib/format";
-import { CharacterForm, CharacterKindToggle, DeleteCharacterButton } from "@/components/characters";
+import { CharacterForm, CharacterKindToggle, CharacterLogin, DeleteCharacterButton } from "@/components/characters";
 import { CharKindBadge, PageSkeleton, SectionTitle } from "@/components/ui";
 
 export default function PersonagensPage() {
@@ -15,7 +15,8 @@ export default function PersonagensPage() {
         <h1 className="text-2xl font-bold">Personagens</h1>
         <p className="text-sm text-onSurface/60">
           Cadastre seus chars para vincular cada split a um deles e filtrar o dashboard por char. Em split de PT, o char da
-          party com o mesmo nome é vinculado sozinho.
+          party com o mesmo nome é vinculado sozinho. Salve o e-mail e a senha da conta de cada char para copiar com um
+          clique quando for trocar de char.
         </p>
       </div>
       <div className="grid gap-6 lg:grid-cols-3">
@@ -76,6 +77,7 @@ async function CharacterList() {
             Dashboard
           </Link>
           <DeleteCharacterButton id={c.id} name={c.name} />
+          <CharacterLogin id={c.id} name={c.name} email={c.email} hasPassword={c.has_password} />
         </li>
       ))}
     </ul>
