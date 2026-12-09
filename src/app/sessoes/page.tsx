@@ -251,7 +251,12 @@ async function SessionsTable({ searchParams }: { searchParams: PageProps<"/sesso
                 <td className="px-3 py-2 text-right">{gold(s.loot)}</td>
                 <td className="px-3 py-2 text-right">{gold(s.supplies)}</td>
                 <td className={`px-3 py-2 text-right ${s.balance < 0 ? "text-red" : ""}`}>{gold(s.balance)}</td>
-                <td className={`px-3 py-2 text-right font-bold ${s.share < 0 ? "text-red" : ""}`}>{kk(s.share)}</td>
+                <td className={`px-3 py-2 text-right font-bold ${s.share < 0 ? "text-red" : ""}`}>
+                  {kk(s.share)}
+                  {s.imbue_cost > 0 && (
+                    <span className="block whitespace-nowrap text-[10px] font-normal text-red">imbui -{kk(s.imbue_cost)}</span>
+                  )}
+                </td>
                 <td className="px-3 py-2 text-right text-xs">
                   {s.kind === "pt" ? <TransferBadge value={s.my_transfer} short /> : ""}
                 </td>

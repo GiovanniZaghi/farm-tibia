@@ -9,6 +9,7 @@ import { huntFor } from "@/lib/hunts";
 import { planSale } from "@/lib/npc";
 import { HuntRenameButton } from "@/components/hunt-rename";
 import { SalePlanView } from "@/components/sale-plan";
+import { ImbueSection } from "@/components/imbue-section";
 import { SessionCharacterSelect } from "@/components/characters";
 import { BagCounter } from "@/components/bag-counter";
 import { bagsForHunt } from "@/lib/bags";
@@ -136,11 +137,16 @@ async function SessionDetailView({
         />
       </section>
 
+      <section className="card p-4">
+        <SectionTitle>Fez imbui?</SectionTitle>
+        <ImbueSection sessionId={s.id} imbues={s.imbuements} isPt={isPt} />
+      </section>
+
       <section className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-5">
         <StatTile
           label={isPt ? `Seu lucro (÷${s.party_size})` : "Seu lucro"}
           value={kk(s.share)}
-          sub={gold(s.share)}
+          sub={s.imbue_cost > 0 ? `${gold(s.share)} · imbui -${kk(s.imbue_cost)}` : gold(s.share)}
           tone={s.share >= 0 ? "green" : "red"}
         />
         {isPt ? (

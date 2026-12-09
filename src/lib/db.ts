@@ -171,6 +171,25 @@ CREATE TABLE IF NOT EXISTS hunt_names (
   name     TEXT    NOT NULL,
   PRIMARY KEY (user_id, hunt_key)
 );
+-- Imbuements feitos na hunt: o valor sai do seu lucro da sessão (não mexe na divisão da PT).
+CREATE TABLE IF NOT EXISTS session_imbuements (
+  id         SERIAL PRIMARY KEY,
+  session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  imbuement  TEXT    NOT NULL,
+  tier       TEXT    NOT NULL CHECK (tier IN ('basic', 'intricate', 'powerful')),
+  qty        INTEGER NOT NULL DEFAULT 1,
+  value      BIGINT  NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_session_imbuements_session ON session_imbuements (session_id);
+-- Balance (banco) de cada char ao longo do tempo, para acompanhar no dashboard.
+CREATE TABLE IF NOT EXISTS character_balances (
+  id           SERIAL PRIMARY KEY,
+  character_id INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  balance      BIGINT  NOT NULL,
+  recorded_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_character_balances_char ON character_balances (character_id, recorded_at DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions (started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_session_monsters_name ON session_monsters (name);
 CREATE INDEX IF NOT EXISTS idx_session_items_name ON session_items (name);

@@ -18,6 +18,7 @@ import {
 import { requireUser } from "@/lib/auth";
 import {
   getBagSummary,
+  getCharacterBalances,
   getCharacters,
   getItemTotals,
   getKindCounts,
@@ -35,6 +36,7 @@ import { BalanceChart, type ChartPoint } from "@/components/balance-chart";
 import { MarkAllReceivedButton, ReceivedToggle } from "@/components/session-actions";
 import { KindBadge, TransferBadge } from "@/components/party-split";
 import { CharKindBadge, MonsterButton, PageSkeleton, SectionTitle, StatTile } from "@/components/ui";
+import { CharBalances } from "@/components/char-balances";
 import { TibiaIcon } from "@/components/tibia-icon";
 
 export default function Home({ searchParams }: PageProps<"/">) {
@@ -68,7 +70,7 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searc
   // Trocar de filtro volta o calendário para o mês da hunt mais recente.
   const cur: Query = { tipo: kind, monstro: monster, char: character };
 
-  const [summary, counts, monsters, sessions, items, chars, bagSummary] = await Promise.all([
+  const [summary, counts, monsters, sessions, items, chars, bagSummary, balances] = await Promise.all([
     getSummary(user.id, filters),
     getKindCounts(user.id),
     getMonsterTotals(user.id, { kind, character }),
@@ -76,6 +78,7 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searc
     getItemTotals(user.id, filters),
     getCharacters(user.id),
     getBagSummary(user.id),
+    getCharacterBalances(user.id),
   ]);
 
   if (counts.service + counts.pt === 0) return <EmptyState />;
@@ -230,12 +233,19 @@ async function Dashboard({ searchParams }: { searchParams: PageProps<"/">["searc
         <StatTile
           label="Seu lucro"
           value={kk(summary.share)}
-          sub={gold(summary.share)}
+          sub={summary.imbues > 0 ? `${gold(summary.share)} · imbui -${kk(summary.imbues)}` : gold(summary.share)}
           tone={summary.share >= 0 ? "green" : "red"}
           icon={<Coins className="h-3.5 w-3.5" />}
         />
         <StatTile label="Lucro/hora" value={kk(perHour)} sub="média do seu lucro" icon={<TrendingUp className="h-3.5 w-3.5" />} />
       </section>
+
+      {chars.length > 0 && (
+        <section className="card p-4">
+          <SectionTitle>Balance dos personagens</SectionTitle>
+          <CharBalances chars={character ? balances.filter((b) => b.id === character) : balances} />
+        </section>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-5">
         <section className="card p-4 lg:col-span-3">

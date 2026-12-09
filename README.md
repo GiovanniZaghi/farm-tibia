@@ -89,6 +89,21 @@ Sua parte = valor ÷ membros da PT (service = valor inteiro). Marque "Recebido" 
 
 Itens e monstros de cada bag ficam em `src/lib/bags.ts` (para adicionar outra bag, é só uma entrada nova lá).
 
+## Balance dos personagens
+
+No dashboard você registra o balance atual (banco) de um char sempre que quiser. O site guarda o histórico e mostra
+o último valor, quanto subiu/desceu desde o registro anterior e uma linha com a evolução (tabela `character_balances`).
+
+## Imbuements ("Fez imbui?")
+
+Na página da sessão você marca os imbuements feitos naquela hunt (qual, tier, quantos itens e o valor de cada).
+O total sai do **seu lucro** da sessão (e do dashboard). Em PT a divisão e o acerto não mudam: o imbui é gasto seu.
+
+## Transferências da PT
+
+Cada transferência da divisão da PT tem a mensagem pronta para o banker, com botão de copiar:
+`hi - transfer - 512262 - Kraaj - yes`.
+
 ## Hunts
 
 A hunt de cada sessão vem do monstro com mais kills. Hunts conhecidas juntam os monstros da mesma hunt

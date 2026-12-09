@@ -7,7 +7,13 @@ import { huntFor, huntMonsters, type Hunt } from "./hunts";
  * Sua parte do lucro: service = balance inteiro; pt = lucro total dividido igualmente.
  * As bags raras ficam de fora: são vendidas depois e contadas à parte (aba Bags).
  */
-const SHARE = "(s.balance / GREATEST(s.party_size, 1))";
+const PT_SHARE = "(s.balance / GREATEST(s.party_size, 1))";
+
+/** Imbuements marcados na sessão: gasto seu, sai só do seu lucro (a divisão da PT não muda). */
+const IMBUE = "(SELECT COALESCE(SUM(si.value), 0) FROM session_imbuements si WHERE si.session_id = s.id)";
+
+/** Seu lucro na sessão = parte do balance - imbuements. */
+const SHARE = `(${PT_SHARE} - ${IMBUE})`;
 
 /** De quem é o ponto de vista na PT, em minúsculo: o "seu char" salvo na sessão. */
 const DEFAULT_ME = "lower(s.my_member)";
@@ -36,7 +42,7 @@ function memberCol(col: string, me: string) {
  * = parte do lucro - o balance que ficou com o char. NULL se não souber qual é o char.
  */
 function myTransfer(me: string) {
-  return `(SELECT ${SHARE} - pm.balance FROM session_party_members pm
+  return `(SELECT ${PT_SHARE} - pm.balance FROM session_party_members pm
            WHERE pm.session_id = s.id AND lower(pm.name) = ${me})`;
 }
 
@@ -118,6 +124,7 @@ export interface Summary {
   transferIn: number; // PT: total que os outros têm que te passar (pendente)
   transferOut: number; // PT: total que você tem que passar (pendente)
   ptWithoutChar: number; // PTs sem "meu char" definido
+  imbues: number; // gasto com imbuements (já descontado do share)
 }
 
 export async function getSummary(userId: number, f: Filters = {}): Promise<Summary> {
@@ -137,7 +144,8 @@ export async function getSummary(userId: number, f: Filters = {}): Promise<Summa
        COUNT(*) FILTER (WHERE NOT s.received)::int                      AS "pendingSessions",
        COALESCE(SUM(GREATEST(${transfer}, 0)) FILTER (WHERE NOT s.received AND s.kind = 'pt'), 0)  AS "transferIn",
        COALESCE(SUM(GREATEST(-${transfer}, 0)) FILTER (WHERE NOT s.received AND s.kind = 'pt'), 0) AS "transferOut",
-       COUNT(*) FILTER (WHERE s.kind = 'pt' AND ${transfer} IS NULL)::int AS "ptWithoutChar"
+       COUNT(*) FILTER (WHERE s.kind = 'pt' AND ${transfer} IS NULL)::int AS "ptWithoutChar",
+       COALESCE(SUM(${IMBUE}), 0)                                      AS imbues
      FROM sessions s
      WHERE ${where(userId, f, params)}`,
     params,
@@ -175,6 +183,8 @@ export interface SessionRow {
   member_names: string[];
   monsters: { name: string; count: number }[];
   top_monster: string | null;
+  /** soma dos imbuements marcados na sessão (já descontada do share) */
+  imbue_cost: number;
 }
 
 export interface SessionListRow extends SessionRow {
@@ -196,7 +206,7 @@ export async function getSessions(userId: number, f: Filters & { limit?: number 
   }
   return query<SessionListRow>(
     `SELECT s.id, s.started_at, s.ended_at, s.duration_min, s.loot, s.supplies, s.balance,
-            ${SHARE} AS share, s.party_size, s.received, s.xp, s.kind, s.my_member,
+            ${SHARE} AS share, ${IMBUE} AS imbue_cost, s.party_size, s.received, s.xp, s.kind, s.my_member,
             ${myTransfer(me)} AS my_transfer, s.character_id, ${TOP_MONSTER} AS top_monster,
             ${memberCol("name", me)} AS pt_member,
             ${memberCol("loot", me)} AS pt_loot,
@@ -330,11 +340,14 @@ export interface SessionDetail extends Omit<SessionRow, "monsters" | "member_nam
     healing: number | null;
   }[];
   bags: { id: number; bag: string; item: string | null; value: number | null; holder: string | null }[];
+  imbuements: { id: number; imbuement: string; tier: string; qty: number; value: number }[];
 }
 
 export async function getSession(userId: number, id: number): Promise<SessionDetail | null> {
   const [row] = await query<SessionDetail>(
-    `SELECT s.*, ${SHARE} AS share, ${myTransfer(DEFAULT_ME)} AS my_transfer,
+    `SELECT s.*, ${SHARE} AS share, ${IMBUE} AS imbue_cost, ${myTransfer(DEFAULT_ME)} AS my_transfer,
+       COALESCE((SELECT json_agg(json_build_object('id', si.id, 'imbuement', si.imbuement, 'tier', si.tier, 'qty', si.qty, 'value', si.value) ORDER BY si.id)
+                 FROM session_imbuements si WHERE si.session_id = s.id), '[]') AS imbuements,
        COALESCE((SELECT json_agg(json_build_object('id', b.id, 'bag', b.bag, 'item', b.item, 'value', b.value, 'holder', b.holder) ORDER BY b.id)
                  FROM session_bags b WHERE b.session_id = s.id), '[]') AS bags,
        (SELECT c.name FROM characters c WHERE c.id = s.character_id) AS character_name,
@@ -450,4 +463,26 @@ export async function getLastServiceCharacter(userId: number) {
     [userId],
   );
   return row?.character_id ?? null;
+}
+
+export interface CharBalance {
+  id: number;
+  name: string;
+  kind: CharKind;
+  /** Últimos registros, do mais antigo para o mais novo (até 30). */
+  history: { id: number; balance: number; recorded_at: string }[];
+}
+
+/** Balance (banco) de cada char ao longo do tempo. */
+export async function getCharacterBalances(userId: number) {
+  return query<CharBalance>(
+    `SELECT c.id, c.name, c.kind,
+            COALESCE((SELECT json_agg(h ORDER BY h.recorded_at)
+                      FROM (SELECT b.id, b.balance, b.recorded_at FROM character_balances b
+                            WHERE b.character_id = c.id ORDER BY b.recorded_at DESC LIMIT 30) h), '[]') AS history
+     FROM characters c
+     WHERE c.user_id = $1
+     ORDER BY (c.kind = 'main') DESC, lower(c.name)`,
+    [userId],
+  );
 }

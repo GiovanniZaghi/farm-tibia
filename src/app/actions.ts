@@ -7,6 +7,8 @@ import { parseSplit, type ParsedSplit } from "@/lib/parser";
 import { saveSplit, type SaveResult } from "@/lib/splits";
 import { bagById } from "@/lib/bags";
 import { decryptSecret, encryptSecret } from "@/lib/vault";
+import { imbuementById, TIERS } from "@/lib/imbuements";
+import { parseGold } from "@/lib/format";
 
 export type PreviewResult = { ok: true; data: ParsedSplit } | { ok: false; error: string };
 export type { SaveResult };
@@ -161,6 +163,67 @@ export async function removeBagDropAction(dropId: number) {
     `DELETE FROM session_bags b USING sessions s
      WHERE b.id = $1 AND s.id = b.session_id AND s.user_id = $2`,
     [dropId, user.id],
+  );
+  revalidatePath("/", "layout");
+}
+
+// ---------- Imbuements ----------
+
+/** Marca um imbuement feito na hunt; o valor (total) sai do seu lucro da sessão. */
+export async function addImbueAction(sessionId: number, imbuement: string, tier: string, qty: number, value: number) {
+  const user = await requireUser();
+  if (!imbuementById(imbuement)) throw new Error("Imbuement inválido");
+  if (!TIERS.some((t) => t.id === tier)) throw new Error("Tier inválido");
+  const q = Math.min(Math.max(Math.trunc(qty) || 1, 1), 20);
+  const v = Math.trunc(value);
+  if (!(v > 0) || v > 100_000_000_000) throw new Error("Valor inválido");
+  await query(
+    `INSERT INTO session_imbuements (session_id, imbuement, tier, qty, value)
+     SELECT s.id, $3, $4, $5, $6 FROM sessions s WHERE s.id = $1 AND s.user_id = $2`,
+    [sessionId, user.id, imbuement, tier, q, v],
+  );
+  revalidatePath("/", "layout");
+}
+
+export async function removeImbueAction(id: number) {
+  const user = await requireUser();
+  await query(
+    `DELETE FROM session_imbuements si USING sessions s
+     WHERE si.id = $1 AND si.session_id = s.id AND s.user_id = $2`,
+    [id, user.id],
+  );
+  revalidatePath("/", "layout");
+}
+
+// ---------- Balance dos chars ----------
+
+export type BalanceState = { error?: string; ok?: string } | undefined;
+
+/** Registra o balance atual do char (o histórico fica salvo para acompanhar). */
+export async function addBalanceAction(_prev: BalanceState, form: FormData): Promise<BalanceState> {
+  const user = await requireUser();
+  const characterId = Number(form.get("character"));
+  const raw = String(form.get("balance") ?? "").trim();
+  const balance = parseGold(raw);
+  if (!Number.isInteger(characterId)) return { error: "Escolha o personagem." };
+  if (balance == null || balance < 0) return { error: "Balance inválido: use 25kk, 2,5kk, 800k ou 25.000.000." };
+  const [row] = await query<{ name: string }>(
+    `INSERT INTO character_balances (character_id, balance)
+     SELECT c.id, $3 FROM characters c WHERE c.id = $1 AND c.user_id = $2
+     RETURNING (SELECT name FROM characters WHERE id = $1) AS name`,
+    [characterId, user.id, balance],
+  );
+  if (!row) return { error: "Personagem não encontrado." };
+  revalidatePath("/", "layout");
+  return { ok: `Balance de ${row.name} salvo.` };
+}
+
+export async function removeBalanceAction(id: number) {
+  const user = await requireUser();
+  await query(
+    `DELETE FROM character_balances b USING characters c
+     WHERE b.id = $1 AND b.character_id = c.id AND c.user_id = $2`,
+    [id, user.id],
   );
   revalidatePath("/", "layout");
 }

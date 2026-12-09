@@ -1,8 +1,14 @@
 import { ArrowRight, Crown } from "lucide-react";
 import { gold, kk } from "@/lib/format";
 import { splitParty } from "@/lib/parser";
+import { CopyButton } from "./copy-button";
 
 type Member = Parameters<typeof splitParty>[0][number];
+
+/** O que falar para o banker do jogo para fazer a transferência. */
+export function transferMessage(amount: number, to: string) {
+  return `hi - transfer - ${amount} - ${to} - yes`;
+}
 
 /** Divisão da PT: cada um recupera o que gastou + parte igual do lucro. Sem hooks: serve em server e client. */
 export function PartySplit({ members, me, compact }: { members: Member[]; me?: string | null; compact?: boolean }) {
@@ -67,17 +73,28 @@ export function PartySplit({ members, me, compact }: { members: Member[]; me?: s
         <div>
           <h3 className="mb-2 text-sm font-bold">Transferências</h3>
           <ul className="flex flex-col gap-2 text-sm">
-            {r.transfers.map((t, i) => (
-              <li key={i} className="rounded-md bg-background px-3 py-2">
-                <span className="flex flex-wrap items-center gap-1.5">
-                  <b>{t.from}</b> <ArrowRight className="h-4 w-4 opacity-60" /> <b>{t.to}</b>
-                  <span className="ml-auto font-bold">{gold(t.amount)}</span>
-                </span>
-                <code className="mt-1 block select-all text-xs text-onSurface/60">
-                  transfer {t.amount} to {t.to}
-                </code>
-              </li>
-            ))}
+            {r.transfers.map((t, i) => {
+              const msg = transferMessage(t.amount, t.to);
+              return (
+                <li key={i} className={`rounded-md bg-background px-3 py-2 ${me === t.from ? "ring-2 ring-primary/50" : ""}`}>
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <b>{t.from}</b> <ArrowRight className="h-4 w-4 opacity-60" /> <b>{t.to}</b>
+                    {me === t.from && (
+                      <span className="rounded bg-primary px-1.5 py-0.5 text-[10px] font-bold uppercase text-onPrimary">
+                        você paga
+                      </span>
+                    )}
+                    <span className="ml-auto font-bold">{gold(t.amount)}</span>
+                  </span>
+                  <span className="mt-1 flex items-center gap-1 rounded bg-surface py-0.5 pl-2 pr-0.5">
+                    <code className="min-w-0 flex-1 select-all truncate text-xs" title={`No banco do jogo, ${t.from} fala:`}>
+                      {msg}
+                    </code>
+                    <CopyButton label={`mensagem de transfer para ${t.to}`} text={msg} />
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         </div>
       ) : (
