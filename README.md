@@ -91,8 +91,15 @@ Itens e monstros de cada bag ficam em `src/lib/bags.ts` (para adicionar outra ba
 
 ## Balance dos personagens
 
-No dashboard você registra o balance atual (banco) de um char sempre que quiser. O site guarda o histórico e mostra
-o último valor, quanto subiu/desceu desde o registro anterior e uma linha com a evolução (tabela `character_balances`).
+No dashboard cada char tem um extrato:
+
+- **Conferido**: o balance que você viu no jogo e salvou (tabela `character_balances`).
+- **Recebido**: ao marcar uma sessão do char como recebida/acertada, o seu lucro dela (já sem imbui) entra no extrato
+  na data em que você marcou; o mesmo para bag marcada como recebida (sua parte). Desmarcar tira do extrato.
+
+O card mostra o balance esperado (último conferido + recebidos depois) e, quando você salva o balance do jogo de novo,
+se ele **bate** com o esperado ou quanto ficou a mais/a menos. O extrato é calculado na hora, então trocar o char da
+sessão ou adicionar imbui depois já atualiza tudo. Só entram sessões vinculadas a um char.
 
 ## Imbuements ("Fez imbui?")
 
@@ -102,7 +109,7 @@ O total sai do **seu lucro** da sessão (e do dashboard). Em PT a divisão e o a
 ## Transferências da PT
 
 Cada transferência da divisão da PT tem a mensagem pronta para o banker, com botão de copiar:
-`hi - transfer - 512262 - Kraaj - yes`.
+`transfer 512262 to Kraaj`.
 
 ## Hunts
 

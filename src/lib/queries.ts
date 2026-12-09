@@ -465,24 +465,81 @@ export async function getLastServiceCharacter(userId: number) {
   return row?.character_id ?? null;
 }
 
+export interface BalanceEntry {
+  key: string;
+  /** manual = balance que você conferiu no jogo; session/bag = recebido (soma no balance). */
+  kind: "manual" | "session" | "bag";
+  id: number;
+  /** manual: o balance digitado; session/bag: quanto entrou. */
+  amount: number;
+  /** Balance depois desse registro. */
+  balance: number;
+  at: string;
+  session_id: number | null;
+  label: string | null;
+  /** manual: diferença entre o que você digitou e o esperado (null no primeiro registro). */
+  diff: number | null;
+}
+
 export interface CharBalance {
   id: number;
   name: string;
   kind: CharKind;
-  /** Últimos registros, do mais antigo para o mais novo (até 30). */
-  history: { id: number; balance: number; recorded_at: string }[];
+  /** Do mais antigo para o mais novo (os 40 últimos). */
+  history: BalanceEntry[];
 }
 
-/** Balance (banco) de cada char ao longo do tempo. */
-export async function getCharacterBalances(userId: number) {
-  return query<CharBalance>(
-    `SELECT c.id, c.name, c.kind,
-            COALESCE((SELECT json_agg(h ORDER BY h.recorded_at)
-                      FROM (SELECT b.id, b.balance, b.recorded_at FROM character_balances b
-                            WHERE b.character_id = c.id ORDER BY b.recorded_at DESC LIMIT 30) h), '[]') AS history
-     FROM characters c
-     WHERE c.user_id = $1
-     ORDER BY (c.kind = 'main') DESC, lower(c.name)`,
-    [userId],
-  );
+/**
+ * Balance de cada char como um extrato: o balance que você confere no jogo (manual) + o que entra quando você marca
+ * uma sessão ou bag como recebida (seu lucro / sua parte, a partir da data em que marcou).
+ * Calculado na hora: desmarcar, adicionar imbui ou trocar o char da sessão já muda o extrato.
+ */
+export async function getCharacterBalances(userId: number): Promise<CharBalance[]> {
+  const [chars, rows, names] = await Promise.all([
+    query<{ id: number; name: string; kind: CharKind }>(
+      "SELECT id, name, kind FROM characters WHERE user_id = $1 ORDER BY (kind = 'main') DESC, lower(name)",
+      [userId],
+    ),
+    query<{ char_id: number; kind: BalanceEntry["kind"]; id: number; amount: number; at: string; session_id: number | null; label: string | null }>(
+      `SELECT e.char_id, e.kind, e.id, e.amount, e.at::text AS at, e.session_id, e.label FROM (
+         SELECT b.character_id AS char_id, 'manual' AS kind, b.id, b.balance AS amount, b.recorded_at AS at,
+                NULL::int AS session_id, NULL::text AS label
+         FROM character_balances b JOIN characters c ON c.id = b.character_id
+         WHERE c.user_id = $1
+         UNION ALL
+         SELECT s.character_id, 'session', s.id, ${SHARE}, s.received_at, s.id, ${TOP_MONSTER}
+         FROM sessions s
+         WHERE s.user_id = $1 AND s.received AND s.received_at IS NOT NULL AND s.character_id IS NOT NULL
+         UNION ALL
+         SELECT s.character_id, 'bag', b.id, b.value / GREATEST(s.party_size, 1), b.received_at, s.id, COALESCE(b.item, b.bag)
+         FROM session_bags b JOIN sessions s ON s.id = b.session_id
+         WHERE s.user_id = $1 AND b.received AND b.received_at IS NOT NULL AND b.value IS NOT NULL
+           AND s.character_id IS NOT NULL
+       ) e
+       ORDER BY e.at, (e.kind = 'manual'), e.id`,
+      [userId],
+    ),
+    getHuntNames(userId),
+  ]);
+
+  const byChar = new Map<number, BalanceEntry[]>();
+  const running = new Map<number, number | null>();
+  for (const r of rows) {
+    const list = byChar.get(r.char_id) ?? [];
+    const before = running.get(r.char_id) ?? null;
+    let balance: number;
+    let diff: number | null = null;
+    let label = r.label;
+    if (r.kind === "manual") {
+      balance = Number(r.amount);
+      diff = before == null ? null : balance - before;
+    } else {
+      balance = (before ?? 0) + Number(r.amount);
+      if (r.kind === "session") label = huntFor(r.label, names)?.name ?? null;
+    }
+    running.set(r.char_id, balance);
+    list.push({ ...r, amount: Number(r.amount), key: `${r.kind}-${r.id}`, balance, diff, label });
+    byChar.set(r.char_id, list);
+  }
+  return chars.map((c) => ({ ...c, history: (byChar.get(c.id) ?? []).slice(-40) }));
 }

@@ -7,7 +7,7 @@ type Member = Parameters<typeof splitParty>[0][number];
 
 /** O que falar para o banker do jogo para fazer a transferência. */
 export function transferMessage(amount: number, to: string) {
-  return `hi - transfer - ${amount} - ${to} - yes`;
+  return `transfer ${amount} to ${to}`;
 }
 
 /** Divisão da PT: cada um recupera o que gastou + parte igual do lucro. Sem hooks: serve em server e client. */
