@@ -164,6 +164,13 @@ ALTER TABLE session_bags ADD COLUMN IF NOT EXISTS received_at TIMESTAMPTZ;
 -- Login da conta do char (para copiar ao trocar de char). A senha fica criptografada (src/lib/vault.ts).
 ALTER TABLE characters ADD COLUMN IF NOT EXISTS email TEXT;
 ALTER TABLE characters ADD COLUMN IF NOT EXISTS password_enc TEXT;
+-- Nome que você deu para cada hunt (chave = id da hunt conhecida ou o monstro principal).
+CREATE TABLE IF NOT EXISTS hunt_names (
+  user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  hunt_key TEXT    NOT NULL,
+  name     TEXT    NOT NULL,
+  PRIMARY KEY (user_id, hunt_key)
+);
 CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions (started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_session_monsters_name ON session_monsters (name);
 CREATE INDEX IF NOT EXISTS idx_session_items_name ON session_items (name);

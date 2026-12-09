@@ -1,10 +1,12 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { connection } from "next/server";
-import { CalendarDays, UserRound, X } from "lucide-react";
+import { CalendarDays, Crosshair, UserRound, X } from "lucide-react";
 import { bagById } from "@/lib/bags";
 import { requireUser } from "@/lib/auth";
-import { getCharacters, getSessions, parseDay, parseId, parseKind } from "@/lib/queries";
+import { getCharacters, getHuntNames, getHunts, getSessions, parseDay, parseHunt, parseId, parseKind } from "@/lib/queries";
+import { huntFor } from "@/lib/hunts";
+import { HuntRenameButton } from "@/components/hunt-rename";
 import { KindBadge, TransferBadge } from "@/components/party-split";
 import { dateTime, gold, hours, kk, titleCase } from "@/lib/format";
 import { DeleteSessionButton, ReceivedToggle } from "@/components/session-actions";
@@ -30,16 +32,24 @@ async function SessionsTable({ searchParams }: { searchParams: PageProps<"/sesso
   const kind = parseKind(sp.tipo);
   const character = parseId(sp.char);
   const day = parseDay(sp.dia);
-  const [all, chars] = await Promise.all([getSessions(user.id, { kind, character, day }), getCharacters(user.id)]);
-  const link = (st: string, k: string | undefined, c = character, d = day) => {
+  const hunt = parseHunt(sp.hunt);
+  const [all, chars, hunts, huntNames] = await Promise.all([
+    getSessions(user.id, { kind, character, day, hunt }),
+    getCharacters(user.id),
+    getHunts(user.id, { kind, character }),
+    getHuntNames(user.id),
+  ]);
+  const link = (st: string, k: string | undefined, c = character, d = day, h = hunt) => {
     const q = new URLSearchParams();
     if (st !== "todas") q.set("status", st);
     if (k) q.set("tipo", k);
     if (c) q.set("char", String(c));
     if (d) q.set("dia", d);
+    if (h) q.set("hunt", h);
     return q.toString() ? `/sessoes?${q}` : "/sessoes";
   };
   const activeChar = chars.find((c) => c.id === character);
+  const activeHunt = hunts.find((h) => h.key === hunt);
   const kinds = [
     { key: undefined, label: "Todos os tipos" },
     { key: "service", label: "Farm / Service" },
@@ -56,7 +66,7 @@ async function SessionsTable({ searchParams }: { searchParams: PageProps<"/sesso
 
   return (
     <>
-      {(day || activeChar) && (
+      {(day || activeChar || activeHunt) && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           {day && (
             <Link
@@ -64,6 +74,14 @@ async function SessionsTable({ searchParams }: { searchParams: PageProps<"/sesso
               className="inline-flex items-center gap-1.5 rounded-full bg-primary/15 px-3 py-1 font-medium hover:bg-primary/25"
             >
               <CalendarDays className="h-4 w-4" /> Dia {dateTime(`${day} 00:00`).slice(0, 10)} <X className="h-3.5 w-3.5" />
+            </Link>
+          )}
+          {activeHunt && (
+            <Link
+              href={link(status, kind, character, day, undefined)}
+              className="inline-flex items-center gap-1.5 rounded-full bg-primary/15 px-3 py-1 font-medium hover:bg-primary/25"
+            >
+              <Crosshair className="h-4 w-4" /> {activeHunt.name} <X className="h-3.5 w-3.5" />
             </Link>
           )}
           {activeChar && (
@@ -89,6 +107,36 @@ async function SessionsTable({ searchParams }: { searchParams: PageProps<"/sesso
               {c.name}
             </Link>
           ))}
+        </div>
+      )}
+      {hunts.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="flex items-center gap-1 text-xs font-bold uppercase tracking-wide text-onSurface/60">
+            <Crosshair className="h-4 w-4" /> Hunt:
+          </span>
+          <Link
+            href={link(status, kind, character, day, undefined)}
+            className={`rounded-md px-3 py-1.5 text-xs font-bold uppercase tracking-wide transition ${
+              !hunt ? "bg-darkerPrimary text-onPrimary" : "bg-surface hover:bg-primary/10"
+            }`}
+          >
+            Todas
+          </Link>
+          {hunts.map((h) => (
+            <Link
+              key={h.key}
+              href={link(status, kind, character, day, h.key)}
+              title={`${h.sessions} sess${h.sessions === 1 ? "ão" : "ões"} · lucro ${kk(h.share)}`}
+              className={`inline-flex items-center gap-1.5 rounded-md py-0.5 pl-0.5 pr-3 text-xs font-bold transition ${
+                hunt === h.key ? "bg-darkerPrimary text-onPrimary" : "bg-surface hover:bg-primary/10"
+              }`}
+            >
+              <TibiaIcon name={h.icon} kind="monster" size={28} />
+              {h.name}
+              <span className="font-normal opacity-70">{h.sessions}</span>
+            </Link>
+          ))}
+          {activeHunt && <HuntRenameButton huntKey={activeHunt.key} name={activeHunt.name} />}
         </div>
       )}
       <div className="flex flex-wrap gap-2">
@@ -119,12 +167,13 @@ async function SessionsTable({ searchParams }: { searchParams: PageProps<"/sesso
       </div>
 
       <div className="card custom-scroll overflow-x-auto">
-        <table className="w-full min-w-[1060px] text-sm">
+        <table className="w-full min-w-[1180px] text-sm">
           <thead className="bg-primary text-left text-xs uppercase tracking-wider text-onPrimary">
             <tr>
               <th className="px-3 py-2.5">Data</th>
               <th className="px-3 py-2.5">Tipo</th>
               <th className="px-3 py-2.5">Char</th>
+              <th className="px-3 py-2.5">Hunt</th>
               <th className="px-3 py-2.5">Monstros / Party</th>
               <th className="px-3 py-2.5 text-right">Duração</th>
               <th className="px-3 py-2.5 text-right">Loot</th>
@@ -137,7 +186,9 @@ async function SessionsTable({ searchParams }: { searchParams: PageProps<"/sesso
             </tr>
           </thead>
           <tbody className="divide-y divide-separator/30">
-            {sessions.map((s) => (
+            {sessions.map((s) => {
+              const h = huntFor(s.top_monster, huntNames);
+              return (
               <tr key={s.id} className="transition hover:bg-primary/5">
                 <td className="whitespace-nowrap px-3 py-2">
                   <Link href={`/sessoes/${s.id}`} className="font-medium text-primary hover:underline dark:text-primaryHighlight">
@@ -154,6 +205,19 @@ async function SessionsTable({ searchParams }: { searchParams: PageProps<"/sesso
                     </Link>
                   ) : (
                     <span className="text-onSurface/40">—</span>
+                  )}
+                </td>
+                <td className="px-3 py-2">
+                  {h ? (
+                    <Link
+                      href={link(status, kind, character, day, h.key)}
+                      className="inline-flex items-center gap-1.5 whitespace-nowrap font-bold hover:underline"
+                    >
+                      <TibiaIcon name={h.icon} kind="monster" size={28} />
+                      {h.name}
+                    </Link>
+                  ) : (
+                    <span className="text-xs text-onSurface/40">{s.kind === "pt" ? "PT" : "—"}</span>
                   )}
                 </td>
                 <td className="px-3 py-2">
@@ -191,17 +255,18 @@ async function SessionsTable({ searchParams }: { searchParams: PageProps<"/sesso
                 <td className="px-3 py-2 text-right text-xs">
                   {s.kind === "pt" ? <TransferBadge value={s.my_transfer} short /> : ""}
                 </td>
-                <td className="px-3 py-2">
+                <td className="whitespace-nowrap px-3 py-2">
                   <ReceivedToggle id={s.id} received={s.received} kind={s.kind} />
                 </td>
                 <td className="px-3 py-2 text-right">
                   <DeleteSessionButton id={s.id} />
                 </td>
               </tr>
-            ))}
+              );
+            })}
             {sessions.length === 0 && (
               <tr>
-                <td colSpan={12} className="px-3 py-10 text-center text-onSurface/60">
+                <td colSpan={13} className="px-3 py-10 text-center text-onSurface/60">
                   Nenhuma sessão aqui.
                 </td>
               </tr>

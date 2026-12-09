@@ -4,7 +4,11 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { ArrowLeft, CheckCircle2, ExternalLink, UserRound } from "lucide-react";
 import { requireUser } from "@/lib/auth";
-import { getCharacters, getSession } from "@/lib/queries";
+import { getCharacters, getHuntNames, getSession } from "@/lib/queries";
+import { huntFor } from "@/lib/hunts";
+import { planSale } from "@/lib/npc";
+import { HuntRenameButton } from "@/components/hunt-rename";
+import { SalePlanView } from "@/components/sale-plan";
 import { SessionCharacterSelect } from "@/components/characters";
 import { BagCounter } from "@/components/bag-counter";
 import { bagsForHunt } from "@/lib/bags";
@@ -35,8 +39,10 @@ async function SessionDetailView({
   const sp = await searchParams;
   const num = Number(id);
   if (!Number.isInteger(num)) notFound();
-  const [s, chars] = await Promise.all([getSession(user.id, num), getCharacters(user.id)]);
+  const [s, chars, huntNames] = await Promise.all([getSession(user.id, num), getCharacters(user.id), getHuntNames(user.id)]);
   if (!s) notFound();
+  const hunt = huntFor(s.monsters[0]?.name, huntNames);
+  const sale = s.items.length ? planSale(s.items) : null;
 
   const isPt = s.kind === "pt";
   const bagCounts: Record<string, number> = {};
@@ -56,8 +62,19 @@ async function SessionDetailView({
           <ArrowLeft className="h-5 w-5" />
         </Link>
         <div className="flex-1">
-          <h1 className="flex items-center gap-2 text-2xl font-bold">
-            Sessão #{s.id} <KindBadge kind={s.kind} />
+          <h1 className="flex flex-wrap items-center gap-2 text-2xl font-bold">
+            {hunt && (
+              <Link href={`/sessoes?hunt=${encodeURIComponent(hunt.key)}`} title="Ver todas as sessões dessa hunt">
+                <TibiaIcon name={hunt.icon} kind="monster" size={40} />
+              </Link>
+            )}
+            {hunt ? hunt.name : `Sessão #${s.id}`} <KindBadge kind={s.kind} />
+            {hunt && (
+              <>
+                <HuntRenameButton huntKey={hunt.key} name={hunt.name} />
+                <span className="text-sm font-normal text-onSurface/50">#{s.id}</span>
+              </>
+            )}
           </h1>
           <p className="text-sm text-onSurface/60">
             {dateTime(s.started_at)} → {dateTime(s.ended_at)} · {hours(s.duration_min)}
@@ -158,6 +175,17 @@ async function SessionDetailView({
             transfere a diferença.
           </p>
           <PartySplit members={s.members} me={s.my_member} />
+        </section>
+      )}
+
+      {sale && (
+        <section className="card p-4">
+          <SectionTitle>Onde vender o loot</SectionTitle>
+          <SalePlanView plan={sale} />
+          <p className="mt-3 text-[11px] text-onSurface/50">
+            Preço de NPC do TibiaWiki. Itens raros às vezes valem mais no market. Passe o mouse num item para ver outros NPCs
+            que pagam o mesmo.
+          </p>
         </section>
       )}
 

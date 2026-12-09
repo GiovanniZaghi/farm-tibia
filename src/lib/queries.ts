@@ -1,6 +1,7 @@
 import "server-only";
 import { query } from "./db";
 import type { FarmKind } from "./parser";
+import { huntFor, huntMonsters, type Hunt } from "./hunts";
 
 /**
  * Sua parte do lucro: service = balance inteiro; pt = lucro total dividido igualmente.
@@ -10,6 +11,10 @@ const SHARE = "(s.balance / GREATEST(s.party_size, 1))";
 
 /** De quem é o ponto de vista na PT, em minúsculo: o "seu char" salvo na sessão. */
 const DEFAULT_ME = "lower(s.my_member)";
+
+/** Monstro com mais kills da sessão: decide a hunt (PT não traz monstros = NULL). */
+const TOP_MONSTER =
+  "(SELECT tm.name FROM session_monsters tm WHERE tm.session_id = s.id ORDER BY tm.count DESC, tm.name LIMIT 1)";
 
 /**
  * Ponto de vista da PT. Filtrando por um personagem, os números da PT são os DELE (loot, gasto, acerto);
@@ -49,6 +54,8 @@ export interface Filters {
   character?: number;
   /** "YYYY-MM-DD" (data do jogo) */
   day?: string;
+  /** chave da hunt (ver src/lib/hunts.ts) */
+  hunt?: string;
 }
 
 function where(userId: number, f: Filters, params: unknown[]) {
@@ -74,6 +81,10 @@ function where(userId: number, f: Filters, params: unknown[]) {
     params.push(f.day);
     sql += ` AND s.started_at::date = $${params.length}::date`;
   }
+  if (f.hunt) {
+    params.push(huntMonsters(f.hunt));
+    sql += ` AND ${TOP_MONSTER} = ANY($${params.length}::text[])`;
+  }
   return sql;
 }
 
@@ -84,6 +95,10 @@ export function parseKind(v: unknown): FarmKind | undefined {
 export function parseId(v: unknown): number | undefined {
   const n = typeof v === "string" ? Number(v) : NaN;
   return Number.isInteger(n) && n > 0 ? n : undefined;
+}
+
+export function parseHunt(v: unknown): string | undefined {
+  return typeof v === "string" && v.trim() && v.length <= 60 ? v.trim().toLowerCase() : undefined;
 }
 
 export function parseDay(v: unknown): string | undefined {
@@ -159,6 +174,7 @@ export interface SessionRow {
   character_name: string | null;
   member_names: string[];
   monsters: { name: string; count: number }[];
+  top_monster: string | null;
 }
 
 export interface SessionListRow extends SessionRow {
@@ -181,7 +197,7 @@ export async function getSessions(userId: number, f: Filters & { limit?: number 
   return query<SessionListRow>(
     `SELECT s.id, s.started_at, s.ended_at, s.duration_min, s.loot, s.supplies, s.balance,
             ${SHARE} AS share, s.party_size, s.received, s.xp, s.kind, s.my_member,
-            ${myTransfer(me)} AS my_transfer, s.character_id,
+            ${myTransfer(me)} AS my_transfer, s.character_id, ${TOP_MONSTER} AS top_monster,
             ${memberCol("name", me)} AS pt_member,
             ${memberCol("loot", me)} AS pt_loot,
             ${memberCol("supplies", me)} AS pt_supplies,
@@ -242,6 +258,51 @@ export async function getItemTotals(userId: number, f: Filters = {}) {
      ORDER BY count DESC`,
     params,
   );
+}
+
+/** Nomes que você deu às hunts. */
+export async function getHuntNames(userId: number): Promise<Record<string, string>> {
+  const rows = await query<{ hunt_key: string; name: string }>(
+    "SELECT hunt_key, name FROM hunt_names WHERE user_id = $1",
+    [userId],
+  );
+  return Object.fromEntries(rows.map((r) => [r.hunt_key, r.name]));
+}
+
+export interface HuntTotal extends Hunt {
+  sessions: number;
+  minutes: number;
+  share: number;
+  last: string | null;
+}
+
+/** Suas hunts (agrupadas pelo monstro principal), da mais feita para a menos feita. */
+export async function getHunts(userId: number, f: Pick<Filters, "kind" | "character"> = {}) {
+  const params: unknown[] = [];
+  const w = where(userId, f, params);
+  const [rows, names] = await Promise.all([
+    query<{ top: string; sessions: number; minutes: number; share: number; last: string | null }>(
+      `SELECT t.top, COUNT(*)::int AS sessions, COALESCE(SUM(t.duration_min), 0)::int AS minutes,
+              COALESCE(SUM(t.share), 0) AS share, MAX(t.started_at) AS last
+       FROM (SELECT ${TOP_MONSTER} AS top, s.duration_min, ${SHARE} AS share, s.started_at
+             FROM sessions s WHERE ${w}) t
+       WHERE t.top IS NOT NULL
+       GROUP BY t.top`,
+      params,
+    ),
+    getHuntNames(userId),
+  ]);
+  const byKey = new Map<string, HuntTotal>();
+  for (const r of rows) {
+    const h = huntFor(r.top, names)!;
+    const cur = byKey.get(h.key) ?? { ...h, sessions: 0, minutes: 0, share: 0, last: null };
+    cur.sessions += r.sessions;
+    cur.minutes += r.minutes;
+    cur.share += Number(r.share);
+    if (r.last && (!cur.last || r.last > cur.last)) cur.last = r.last;
+    byKey.set(h.key, cur);
+  }
+  return [...byKey.values()].sort((a, b) => b.sessions - a.sessions || a.name.localeCompare(b.name));
 }
 
 export interface SessionDetail extends Omit<SessionRow, "monsters" | "member_names"> {

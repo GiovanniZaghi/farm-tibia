@@ -71,7 +71,7 @@ mesmo sem vínculo, e loot, gasto e acerto da PT são os **dele** (não o total 
 Cada char pode guardar o **e-mail e a senha da conta**, com botões de copiar (útil para trocar de char rápido).
 A senha fica criptografada no banco (AES-256-GCM, `src/lib/vault.ts`) e só sai do servidor quando você clica para
 mostrar/copiar. A chave vem de `CREDENTIALS_KEY`: **na Vercel crie essa variável** com um texto aleatório longo
-(ex: `openssl rand -base64 32`) antes de salvar senhas. Em dev, sem a variável, é usada uma chave fixa de
+(ex: `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`) antes de salvar senhas. Em dev, sem a variável, é usada uma chave fixa de
 desenvolvimento. Se a chave mudar, as senhas salvas ficam ilegíveis (é só salvar de novo).
 
 O **calendário de hunts** do dashboard mostra os dias com hunt no mês (verde = lucro, vermelho = prejuízo, cor mais
@@ -88,6 +88,23 @@ venda** (aceita `25kk`, `2,5kk`, `800k`, `25.000.000`; pode deixar em branco at�
 Sua parte = valor ÷ membros da PT (service = valor inteiro). Marque "Recebido" quando receber.
 
 Itens e monstros de cada bag ficam em `src/lib/bags.ts` (para adicionar outra bag, é só uma entrada nova lá).
+
+## Hunts
+
+A hunt de cada sessão vem do monstro com mais kills. Hunts conhecidas juntam os monstros da mesma hunt
+(ex.: falcon knight + falcon paladin = **Falcons**, wardragon/mega dragon/dragolisk = **Dragãozinho**); as outras levam o
+nome do monstro principal. Dá para renomear qualquer hunt no lápis (fica salvo por usuário em `hunt_names`).
+Em **Sessões** e **Itens** há o filtro por hunt. PT não traz monstros no analyser, então fica sem hunt.
+Para adicionar uma hunt conhecida: `src/lib/hunts.ts`.
+
+## Onde vender o loot
+
+Na página da sessão e na aba **Itens**, cada item vai para o NPC que paga mais, com o total por NPC (e onde ele fica).
+Quando vários NPCs pagam o mesmo, o site junta no NPC que já leva mais coisas dessa lista (menos viagens).
+Moedas contam à parte; itens que nenhum NPC compra aparecem como "market".
+
+Os preços vêm do TibiaWiki e ficam em `src/data/npc-prices.json` (nada é buscado com o site rodando).
+Para atualizar depois de um update do Tibia: `npm run sync:npc` e faça commit do JSON.
 
 ## API
 

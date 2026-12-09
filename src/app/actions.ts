@@ -165,6 +165,26 @@ export async function removeBagDropAction(dropId: number) {
   revalidatePath("/", "layout");
 }
 
+// ---------- Hunts ----------
+
+/** Dá um nome seu para a hunt (vazio = volta para o nome padrão). */
+export async function renameHuntAction(key: string, name: string) {
+  const user = await requireUser();
+  const k = String(key).trim().toLowerCase().slice(0, 60);
+  const n = String(name).trim().replace(/\s+/g, " ").slice(0, 40);
+  if (!k) return;
+  if (n) {
+    await query(
+      `INSERT INTO hunt_names (user_id, hunt_key, name) VALUES ($1, $2, $3)
+       ON CONFLICT (user_id, hunt_key) DO UPDATE SET name = EXCLUDED.name`,
+      [user.id, k, n],
+    );
+  } else {
+    await query("DELETE FROM hunt_names WHERE user_id = $1 AND hunt_key = $2", [user.id, k]);
+  }
+  revalidatePath("/", "layout");
+}
+
 // ---------- Personagens ----------
 
 export type CharacterState = { error?: string; ok?: string; name?: string } | undefined;
